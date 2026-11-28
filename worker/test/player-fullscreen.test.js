@@ -579,7 +579,7 @@ test('fullscreen ad pauses at the exact position and resumes after forty-five se
   assert.equal(overlay.children.length, 2);
   assert.equal(adFrame.tagName, 'iframe');
   assert.equal(adFrame.className, 'akwam-ad-frame');
-  assert.equal(adFrame.src, 'https://asiafilm.org/4/397db7f27bcb1e058e7ac9ba2a034a28');
+  assert.equal(adFrame.src, 'https://worker.example/__bridge/ad-frame?u=https%3A%2F%2Fasiafilm.org%2F4%2F397db7f27bcb1e058e7ac9ba2a034a28&p=https%3A%2F%2Fparent.example');
   assert.equal(adFrame.attributes.title, 'إعلان ممول');
   assert.equal(adFrame.attributes.loading, 'eager');
   assert.equal(adFrame.attributes.sandbox, 'allow-scripts allow-same-origin allow-forms');
@@ -618,7 +618,7 @@ test('fullscreen ad pauses at the exact position and resumes after forty-five se
   assert.equal(page.video.playCalls, 2);
 });
 
-test('ad fallback stays isolated and refused state allows one retry', () => {
+test('the ad slot uses the worker endpoint and the Social Bar fallback drives its state', () => {
   const page = runWatchPage(1);
   clickCenterPlay(page);
   const tick = page.intervals.find(timer => timer.delay === 1000).callback;
@@ -634,43 +634,54 @@ test('ad fallback stays isolated and refused state allows one retry', () => {
   const overlay = getAdBreak(page);
   const frameShell = overlay.children[0];
   const state = frameShell.children.find(element => element.className === 'akwam-ad-state');
-  const directFrame = frameShell.children.find(element => element.tagName === 'iframe');
-  directFrame.dispatch('error');
+  const adFrame = frameShell.children.find(element => element.tagName === 'iframe');
+  assert.match(adFrame.src, /^https:\/\/worker\.example\/__bridge\/ad-frame\?u=/);
+  assert.match(adFrame.src, /asiafilm\.org/);
+  assert.equal(adFrame.attributes.sandbox, 'allow-scripts allow-same-origin allow-forms');
+  assert.doesNotMatch(adFrame.src, /bancadeltempoidea/);
 
-  let fallbackFrame = frameShell.children.find(element => element.tagName === 'iframe');
-  assert.equal(fallbackFrame.attributes.sandbox, 'allow-scripts allow-forms');
-  assert.match(fallbackFrame.srcdoc, /bancadeltempoidea\.org\/14\/8a3f583cff4b21baa241982099a374f0/);
-  assert.match(fallbackFrame.srcdoc, /socialbar-loaded/);
+  const message = page.windowListeners.get('message').at(-1);
+  message({source:adFrame.contentWindow, data:{source:'akwam-ad-frame', state:'boot'}});
   assert.equal(state.attributes['data-state'], 'socialbar-active');
   assert.equal(state.hidden, false);
+  assert.match(state.children[1].textContent, /الإعلان البديل/);
 
-  page.windowListeners.get('message').at(-1)({
-    source:fallbackFrame.contentWindow,
-    data:{type:'socialbar-loaded'}
-  });
-  assert.equal(state.attributes['data-state'], 'socialbar-active');
+  message({source:adFrame.contentWindow, data:{source:'akwam-ad-frame', state:'ready'}});
   assert.equal(state.hidden, true);
 
-  page.windowListeners.get('message').at(-1)({
-    source:fallbackFrame.contentWindow,
-    data:{type:'socialbar-failed'}
-  });
-  assert.equal(state.attributes['data-state'], 'refused');
-  assert.match(state.children[1].textContent, /Refused to connect/);
-  const retryButton = state.children.find(element => element.className === 'akwam-ad-retry');
-  assert.equal(retryButton.hidden, false);
-  retryButton.dispatch('click');
+  message({source:{}, data:{source:'akwam-ad-frame', state:'empty'}});
+  assert.ok(getAdBreak(page));
+});
 
-  const retriedDirectFrame = frameShell.children.find(element => element.tagName === 'iframe');
-  assert.equal(retriedDirectFrame.src, 'https://asiafilm.org/4/397db7f27bcb1e058e7ac9ba2a034a28');
-  retriedDirectFrame.dispatch('error');
-  fallbackFrame = frameShell.children.find(element => element.tagName === 'iframe');
+test('an empty fallback closes the break silently instead of showing an error page', () => {
+  const page = runWatchPage(1);
+  clickCenterPlay(page);
+  const tick = page.intervals.find(timer => timer.delay === 1000).callback;
+  for (let second = 0; second < 15; second++) tick();
+  page.video.currentTime = 599;
+  page.video.seeking = true;
+  dispatchVideoEvent(page,'seeking');
+  page.video.seeking = false;
+  dispatchVideoEvent(page,'seeked');
+  page.video.currentTime = 600;
+  dispatchVideoEvent(page,'timeupdate');
+
+  const overlay = getAdBreak(page);
+  assert.ok(overlay);
+  const frameShell = overlay.children[0];
+  const adFrame = frameShell.children.find(element => element.tagName === 'iframe');
+  const playCalls = page.video.playCalls;
+
   page.windowListeners.get('message').at(-1)({
-    source:fallbackFrame.contentWindow,
-    data:{type:'socialbar-failed'}
+    source:adFrame.contentWindow,
+    data:{source:'akwam-ad-frame', state:'empty'}
   });
-  assert.equal(state.attributes['data-state'], 'refused');
-  assert.equal(retryButton.hidden, true);
+
+  assert.equal(getAdBreak(page), undefined);
+  assert.equal(page.video.paused, false);
+  assert.equal(page.video.playCalls, playCalls + 1);
+  assert.doesNotMatch(bootstrapScript, /Refused to connect/);
+  assert.doesNotMatch(bootstrapScript, /socialbar-failed/);
 });
 
 test('native fullscreen ad stays inside the fullscreen player above the video', () => {

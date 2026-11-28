@@ -14,6 +14,11 @@ const MAX_ITEM_CHARS = 700;
 const MAX_BATCH_CHARS = 9000;
 const MAX_BODY_BYTES = 32768;
 const EPISODE_CATEGORIES = [['turkish','32'],['indian','31'],['korean','33'],['foreign','30']];
+const AD_FRAME_PATH = '/__bridge/ad-frame';
+const AD_FRAME_HOSTS = 'asiafilm.org';
+const AD_SOCIAL_BAR_URL = 'https://bancadeltempoidea.org/14/8a3f583cff4b21baa241982099a374f0';
+const AD_PROBE_USER_AGENT = 'Mozilla/5.0 (Linux; Android 13; SM-S901B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36';
+const AD_PROBE_TIMEOUT_MS = 1200;
 let episodeUpdatesCache = null;
 
 export default {
@@ -26,6 +31,7 @@ export default {
     if (url.pathname === '/api/translate') return handleTranslate(request, env);
     if (url.pathname === '/__bridge/bootstrap.js') return javascript(bootstrapScript);
     if (url.pathname === '/__bridge/translator.js') return javascript(translatorScript);
+    if (url.pathname === AD_FRAME_PATH) return handleAdFrame(request, env, url);
     if (url.pathname === '/site' || url.pathname.startsWith('/site/')) return proxyAkwam(request, env, url);
     return json({error:'Not found'}, 404);
   }
@@ -223,6 +229,117 @@ async function handleTranslate(request, env) {
     return json({error:'Gemini returned an incomplete translation'}, 502);
   }
   return json({translations}, 200, new Headers({'Cache-Control':'no-store'}));
+}
+
+async function handleAdFrame(request, env, url) {
+  if (request.method !== 'GET' && request.method !== 'HEAD') {
+    return new Response(null, {status:405, headers:{Allow:'GET, HEAD'}});
+  }
+  const parentParam = url.searchParams.get('p') || '';
+  const parentOrigin = allowedParents(env).has(parentParam) ? parentParam : '';
+  const direct = adFrameTarget(url.searchParams.get('u') || '', env);
+  const baseHeaders = adFrameHeaders(url.origin, parentOrigin);
+  baseHeaders.set('X-Robots-Tag','noindex');
+  if (direct && await isFrameSafe(direct)) {
+    baseHeaders.set('Location', direct);
+    return new Response(null, {status:302, headers:baseHeaders});
+  }
+  baseHeaders.set('Content-Type','text/html; charset=utf-8');
+  return new Response(request.method === 'HEAD' ? null : socialBarShellHtml(), {status:200, headers:baseHeaders});
+}
+
+function adFrameHeaders(origin, parentOrigin) {
+  return new Headers({
+    'Cache-Control':'no-store',
+    'Content-Security-Policy':"frame-ancestors 'self' " + origin + (parentOrigin ? ' ' + parentOrigin : ''),
+    'Referrer-Policy':'strict-origin-when-cross-origin',
+    'X-Content-Type-Options':'nosniff'
+  });
+}
+
+function adFrameTarget(raw, env) {
+  if (!raw) return '';
+  let target;
+  try { target = new URL(raw); }
+  catch (_) { return ''; }
+  if (target.protocol !== 'https:') return '';
+  const hosts = String(env.AD_FRAME_HOSTS || AD_FRAME_HOSTS).split(',').map(host => host.trim().toLowerCase()).filter(Boolean);
+  return hosts.includes(target.hostname.toLowerCase()) ? target.href : '';
+}
+
+// A Direct Link only earns a slot when the landing document can be framed and is a
+// real page. The probe follows redirects, so an advertiser page that forbids framing
+// (X-Frame-Options or frame-ancestors) is rejected before the browser ever shows the
+// "refused to connect" screen.
+async function isFrameSafe(target) {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), AD_PROBE_TIMEOUT_MS);
+  try {
+    const response = await fetch(target, {
+      redirect:'follow',
+      signal:controller.signal,
+      headers:{
+        'user-agent':AD_PROBE_USER_AGENT,
+        accept:'text/html,application/xhtml+xml',
+        'accept-language':'ar,en;q=0.8',
+        'sec-fetch-dest':'iframe',
+        'sec-fetch-mode':'navigate',
+        'sec-fetch-site':'cross-site'
+      }
+    });
+    if (!response.ok) return false;
+    if (!(response.headers.get('content-type') || '').includes('text/html')) return false;
+    if (!allowsFraming(response.headers)) return false;
+    const html = (await response.text()).slice(0, 60000);
+    if (html.trim().length < 120) return false;
+    // Redirect/Direct Link creatives navigate the frame (or the top window) away; a
+    // frame that navigates to an advertiser domain is the exact case that shows the
+    // blocked-page screen, so it is not treated as slot-safe.
+    if (/(?:top|parent|self)\.location|location\.(?:href|replace|assign)\s*=|http-equiv=["']?refresh/i.test(html)) return false;
+    return true;
+  } catch (_) {
+    return false;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+function allowsFraming(headers) {
+  const xFrameOptions = String(headers.get('x-frame-options') || '').toLowerCase();
+  if (xFrameOptions.includes('allowall')) return true;
+  if (xFrameOptions.includes('deny') || xFrameOptions.includes('sameorigin')) return false;
+  const csp = String(headers.get('content-security-policy') || '').toLowerCase();
+  const match = csp.match(/frame-ancestors([^;]*)/);
+  if (!match) return true;
+  const tokens = match[1].trim().split(/\s+/).filter(Boolean);
+  if (!tokens.length) return true;
+  if (tokens.includes('*')) return true;
+  return false;
+}
+
+function socialBarShellHtml() {
+  return '<!doctype html><html lang="ar" dir="ltr"><head><meta charset="utf-8">' +
+    '<meta name="viewport" content="width=device-width,initial-scale=1">' +
+    '<meta name="robots" content="noindex">' +
+    '<style>html,body{margin:0;padding:0;width:100%;height:100%;overflow:hidden;background:transparent}' +
+    '#akwam-sb-slot{display:grid;place-items:center;width:100%;min-height:100%;padding:6px;box-sizing:border-box}' +
+    '</style></head><body><div id="akwam-sb-slot"></div><script>(function(){' +
+    'var settled=false,ready=false,timer=null,poll=null;' +
+    'function post(state){try{parent.postMessage({source:"akwam-ad-frame",state:state},"*")}catch(_){}}' +
+    'function stop(){if(timer){clearTimeout(timer);timer=null}if(poll){clearInterval(poll);poll=null}}' +
+    'function finish(state){if(settled)return;settled=true;stop();post(state)}' +
+    'function check(){if(settled)return;var el=document.querySelector("iframe[id^=\\"container-\\"],div[id^=\\"container-\\"],#akwam-sb-slot>*");if(!el)return;' +
+    'var box=el.getBoundingClientRect();if(box.width>=60&&box.height>=24){ready=true;settled=true;stop();post("ready")}}' +
+    'post("boot");' +
+    'try{new MutationObserver(check).observe(document.body,{childList:true,subtree:true})}catch(_){}' +
+    'timer=setTimeout(function(){if(!ready)finish("empty")},6000);' +
+    'poll=setInterval(check,1000);' +
+    'var script=document.createElement("script");script.async=true;script.setAttribute("data-cfasync","false");' +
+    'script.src="' + AD_SOCIAL_BAR_URL + '";' +
+    'script.onload=function(){setTimeout(check,500)};' +
+    'script.onerror=function(){finish("error")};' +
+    '(document.body||document.documentElement).appendChild(script);' +
+    '})();</script></body></html>';
 }
 
 async function proxyAkwam(request, env, url) {
