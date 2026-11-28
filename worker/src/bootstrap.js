@@ -654,10 +654,10 @@ export const bootstrapScript = String.raw`(() => {
         return frame;
       }
 
-      // The slot is served by the worker. It redirects to the Direct Link only after a
-      // server-side probe proves the landing document can be framed, and otherwise serves
-      // the Adsterra Social Bar shell. The browser therefore never paints a blocked-page
-      // screen ("refused to connect") inside the ad slot.
+      // The slot is served by the worker, which answers with the Adsterra Social Bar
+      // shell: the Direct Link is a redirect link whose landing page forbids framing, so
+      // embedding it would paint the browser's blocked-page screen ("refused to connect").
+      // With AD_FRAME_EMBED=1 the worker may redirect to a probed, frame-safe creative.
       function adFrameUrl() {
         try {
           const url = new URL('/__bridge/ad-frame', location.origin);

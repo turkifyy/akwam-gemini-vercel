@@ -654,10 +654,10 @@ const bootstrapScript = String.raw`(() => {
         return frame;
       }
 
-      // The slot is served by the worker. It redirects to the Direct Link only after a
-      // server-side probe proves the landing document can be framed, and otherwise serves
-      // the Adsterra Social Bar shell. The browser therefore never paints a blocked-page
-      // screen ("refused to connect") inside the ad slot.
+      // The slot is served by the worker, which answers with the Adsterra Social Bar
+      // shell: the Direct Link is a redirect link whose landing page forbids framing, so
+      // embedding it would paint the browser's blocked-page screen ("refused to connect").
+      // With AD_FRAME_EMBED=1 the worker may redirect to a probed, frame-safe creative.
       function adFrameUrl() {
         try {
           const url = new URL('/__bridge/ad-frame', location.origin);
@@ -2057,7 +2057,12 @@ async function handleAdFrame(request, env, url) {
   const direct = adFrameTarget(url.searchParams.get('u') || '', env);
   const baseHeaders = adFrameHeaders(url.origin, parentOrigin);
   baseHeaders.set('X-Robots-Tag','noindex');
-  if (direct && await isFrameSafe(direct)) {
+  // A Direct Link resolves to a different document for every visitor (advertiser
+  // landing, verification wall, or a blank 200) and its landing page normally forbids
+  // framing, so a server-side probe cannot prove that the visitor's own frame will
+  // paint. The slot therefore serves the Social Bar by default. Embedding stays
+  // available behind an explicit switch for a URL that really is a creative.
+  if (direct && String(env.AD_FRAME_EMBED || '') === '1' && await isFrameSafe(direct)) {
     baseHeaders.set('Location', direct);
     return new Response(null, {status:302, headers:baseHeaders});
   }
@@ -2087,7 +2092,9 @@ function adFrameTarget(raw, env) {
 // A Direct Link only earns a slot when the landing document can be framed and is a
 // real page. The probe follows redirects, so an advertiser page that forbids framing
 // (X-Frame-Options or frame-ancestors) is rejected before the browser ever shows the
-// "refused to connect" screen.
+// "refused to connect" screen. A document that immediately re-navigates itself is a
+// redirect, not a creative, so it is rejected too; ordinary ad markup that merely
+// mentions location is allowed through.
 async function isFrameSafe(target) {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), AD_PROBE_TIMEOUT_MS);
@@ -2109,10 +2116,10 @@ async function isFrameSafe(target) {
     if (!allowsFraming(response.headers)) return false;
     const html = (await response.text()).slice(0, 60000);
     if (html.trim().length < 120) return false;
-    // Redirect/Direct Link creatives navigate the frame (or the top window) away; a
-    // frame that navigates to an advertiser domain is the exact case that shows the
-    // blocked-page screen, so it is not treated as slot-safe.
-    if (/(?:top|parent|self)\.location|location\.(?:href|replace|assign)\s*=|http-equiv=["']?refresh/i.test(html)) return false;
+    // Redirect/Direct Link creatives that instantly hand the frame to an advertiser
+    // domain are the exact case that paints the blocked-page screen, so they are not
+    // slot-safe. Only an unconditional meta refresh counts as such a redirect.
+    if (/<meta[^>]+http-equiv=["']?refresh/i.test(html)) return false;
     return true;
   } catch (_) {
     return false;

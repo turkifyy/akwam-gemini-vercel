@@ -368,12 +368,28 @@ test('the ad frame endpoint falls back to the Social Bar and never embeds an uns
     const cspBlocked = await worker.fetch(new Request(workerUrl + '/__bridge/ad-frame?u=' + encodeURIComponent('https://asiafilm.org/4/x')), env);
     assert.equal(cspBlocked.headers.get('Location'), null);
 
-    globalThis.fetch = async () => new Response('<html><body><script>top.location="https://advertiser.example/"<\/script></body></html>', {status:200, headers:{'content-type':'text/html'}});
-    const redirectAd = await worker.fetch(new Request(workerUrl + '/__bridge/ad-frame?u=' + encodeURIComponent('https://asiafilm.org/4/x')), env);
+    globalThis.fetch = probe({'content-type':'text/html'});
+    const frameable = await worker.fetch(new Request(workerUrl + '/__bridge/ad-frame?u=' + encodeURIComponent('https://asiafilm.org/4/x')), env);
+    assert.equal(frameable.status, 200);
+    assert.equal(frameable.headers.get('Location'), null);
+    assert.match(await frameable.text(), socialBar);
+
+    const embedEnv = {...env, AD_FRAME_EMBED:'1'};
+    const creativeAd = await worker.fetch(new Request(workerUrl + '/__bridge/ad-frame?u=' + encodeURIComponent('https://asiafilm.org/4/x')), embedEnv);
+    assert.equal(creativeAd.status, 302);
+    assert.equal(creativeAd.headers.get('Location'), 'https://asiafilm.org/4/x');
+
+    globalThis.fetch = async () => new Response('<html><head><meta http-equiv="refresh" content="0;url=https://advertiser.example/"></head><body>' + 'x'.repeat(400) + '</body></html>', {status:200, headers:{'content-type':'text/html'}});
+    const redirectAd = await worker.fetch(new Request(workerUrl + '/__bridge/ad-frame?u=' + encodeURIComponent('https://asiafilm.org/4/x')), embedEnv);
     assert.equal(redirectAd.headers.get('Location'), null);
+    assert.match(await redirectAd.text(), socialBar);
+
+    globalThis.fetch = async () => new Response('<html><body><script>location.href="https://prelander.example/"<\/script><p>' + 'x'.repeat(400) + '</p></body></html>', {status:200, headers:{'content-type':'text/html'}});
+    const prelander = await worker.fetch(new Request(workerUrl + '/__bridge/ad-frame?u=' + encodeURIComponent('https://asiafilm.org/4/x')), embedEnv);
+    assert.equal(prelander.status, 302);
 
     globalThis.fetch = probe({'content-type':'text/html'});
-    const allowed = await worker.fetch(new Request(workerUrl + '/__bridge/ad-frame?u=' + encodeURIComponent('https://asiafilm.org/4/x')), env);
+    const allowed = await worker.fetch(new Request(workerUrl + '/__bridge/ad-frame?u=' + encodeURIComponent('https://asiafilm.org/4/x')), embedEnv);
     assert.equal(allowed.status, 302);
     assert.equal(allowed.headers.get('Location'), 'https://asiafilm.org/4/x');
   } finally {
