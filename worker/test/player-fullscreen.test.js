@@ -557,7 +557,14 @@ test('fullscreen ad pauses at the exact position and resumes after forty-five se
   const openingOverlay = getAdBreak(page);
   assert.ok(openingOverlay);
   assert.match(openingOverlay.children[1].textContent, /15 ثوانٍ$/);
-  for (let second = 0; second < 15; second++) tick();
+  const openingProgress = openingOverlay.children[0].children.find(element => element.className === 'akwam-ad-progress');
+  const openingProgressFill = openingProgress.children[0];
+  assert.equal(openingProgress.attributes.role, 'progressbar');
+  assert.equal(openingProgress.attributes['aria-valuenow'], '0');
+  assert.equal(openingProgressFill.style.width, '0.0%');
+  tick();
+  assert.equal(openingProgress.attributes['aria-valuenow'], '7');
+  for (let second = 1; second < 15; second++) tick();
   assert.equal(getAdBreak(page), undefined);
   assert.equal(page.video.playCalls, 1);
 
@@ -584,31 +591,43 @@ test('fullscreen ad pauses at the exact position and resumes after forty-five se
   assert.equal(adFrame.attributes.loading, 'eager');
   assert.equal(adFrame.attributes.sandbox, 'allow-scripts allow-same-origin allow-forms');
   assert.equal(frameShell.className, 'akwam-ad-frame-shell');
-  assert.equal(frameShell.children.length, 2);
+  assert.equal(frameShell.children.length, 3);
   const adState = frameShell.children.find(element => element.className === 'akwam-ad-state');
+  const adProgress = frameShell.children.find(element => element.className === 'akwam-ad-progress');
+  const adProgressFill = adProgress.children[0];
   assert.equal(adState.attributes.role, 'status');
   assert.equal(adState.attributes['aria-live'], 'polite');
   assert.equal(adState.hidden, false);
   assert.equal(adState.attributes['data-state'], 'loading');
   assert.match(countdown.textContent, /45 ثوانٍ$/);
+  assert.equal(adProgress.attributes.role, 'progressbar');
+  assert.equal(adProgress.attributes['aria-label'], 'تقدم الإعلان');
+  assert.equal(adProgress.attributes['aria-valuenow'], '0');
+  assert.equal(adProgressFill.style.width, '0.0%');
   assert.equal(page.video.paused, true);
   assert.equal(page.video.pauseCalls, 1);
   assert.equal(page.player.classList.contains('akwam-immersive-player'), true);
   assert.equal(page.body.children.includes(overlay), true);
   assert.equal(page.player.children.includes(overlay), false);
   assert.equal(overlay.className, 'akwam-ad-break akwam-ad-break-immersive');
-  adFrame.dispatch('load');
+  page.windowListeners.get('message').at(-1)({
+    source:adFrame.contentWindow,
+    data:{source:'akwam-ad-frame', state:'ready'}
+  });
   assert.equal(adState.attributes['data-state'], 'loaded');
   assert.equal(adState.hidden, true);
   const playerStyles = page.mobileSearchStyles.map(style => style.textContent).join('\n');
   assert.match(playerStyles, /\.akwam-ad-break-immersive\{position:fixed!important;inset:0!important;z-index:2147483647!important\}/);
-  assert.match(playerStyles, /\.akwam-ad-frame-shell\{position:absolute!important;inset:10px!important;overflow:hidden!important;border:0!important;border-radius:0!important;background:transparent!important;/);
-  assert.match(playerStyles, /\.akwam-ad-frame-shell\{inset:8px!important;/);
+  assert.match(playerStyles, /\.akwam-ad-frame-shell\{position:absolute!important;inset:0!important;overflow:hidden!important;border:0!important;border-radius:0!important;background:transparent!important;/);
+  assert.match(playerStyles, /\.akwam-ad-progress\{position:absolute!important;left:0!important;right:0!important;bottom:0!important;z-index:5!important;height:9px!important;/);
+  assert.match(playerStyles, /\.akwam-ad-progress-fill\{display:block!important;width:0;height:100%!important;background:linear-gradient\(90deg,#ffbd00,#fff06a\)!important;/);
   assert.match(playerStyles, /\.akwam-ad-state\[hidden\]\{display:none!important\}/);
 
   for (let second = 0; second < 44; second++) tick();
   assert.ok(page.body.children.includes(overlay));
   assert.match(countdown.textContent, /1 ثوانٍ$/);
+  assert.equal(adProgress.attributes['aria-valuenow'], '98');
+  assert.equal(adProgressFill.style.width, '97.8%');
   tick();
 
   assert.equal(page.body.children.includes(overlay), false);
@@ -618,7 +637,7 @@ test('fullscreen ad pauses at the exact position and resumes after forty-five se
   assert.equal(page.video.playCalls, 2);
 });
 
-test('the ad slot uses the worker endpoint and the Social Bar fallback drives its state', () => {
+test('the ad slot uses the worker endpoint and the Social Bar shell drives its state', () => {
   const page = runWatchPage(1);
   clickCenterPlay(page);
   const tick = page.intervals.find(timer => timer.delay === 1000).callback;
@@ -642,9 +661,9 @@ test('the ad slot uses the worker endpoint and the Social Bar fallback drives it
 
   const message = page.windowListeners.get('message').at(-1);
   message({source:adFrame.contentWindow, data:{source:'akwam-ad-frame', state:'boot'}});
-  assert.equal(state.attributes['data-state'], 'socialbar-active');
+  assert.equal(state.attributes['data-state'], 'loading');
   assert.equal(state.hidden, false);
-  assert.match(state.children[1].textContent, /الإعلان البديل/);
+  assert.match(state.children[1].textContent, /تحميل الإعلان/);
 
   message({source:adFrame.contentWindow, data:{source:'akwam-ad-frame', state:'ready'}});
   assert.equal(state.hidden, true);
