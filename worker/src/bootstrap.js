@@ -280,6 +280,7 @@ export const bootstrapScript = String.raw`(() => {
     const adBreakIntervalSeconds = 10 * 60;
     const adBreakDurationSeconds = 45;
     const openingAdDurationSeconds = 15;
+    const adFrameWatchdogTimeoutMs = 16000;
     document.addEventListener('click', event => {
       const target = event.target?.nodeType === 1 ? event.target : event.target?.parentElement;
       const link = target?.closest?.('a[target="_blank"]');
@@ -712,7 +713,7 @@ export const bootstrapScript = String.raw`(() => {
         // A frame that never fires load (or a shell that never fills) must not hold playback.
         adWatchdogTimer = setTimeout(() => {
           if (adFrame === frame) settleAd('failed');
-        },7000);
+        },adFrameWatchdogTimeoutMs);
       }
 
       function handleAdMessage(event) {

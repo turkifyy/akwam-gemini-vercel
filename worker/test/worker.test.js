@@ -347,6 +347,7 @@ test('the ad frame combines only frame-safe Direct Links with a centered Social 
   const shellHtml = await shell.text();
   assert.match(shellHtml, socialBar);
   assert.match(shellHtml, /akwam-ad-frame/);
+  assert.match(shellHtml, /timer=setTimeout\(function\(\)\{if\(!ready\)finish\("empty"\)\},15000\);/);
   assert.doesNotMatch(shellHtml, /id="akwam-direct-link"/);
   assert.match(shellHtml, /#akwam-sb-slot\{[^}]*top:50%;left:50%;right:auto[^}]*transform:translate\(-50%,-50%\)/);
   assert.match(shellHtml, /@keyframes akwam-social-bar-enter\{from\{translate:100vw 0;opacity:0\}to\{translate:0 0;opacity:1\}\}/);
