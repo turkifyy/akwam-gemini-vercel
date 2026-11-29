@@ -576,6 +576,39 @@ test('skipping the intro cannot bypass the fifteen-second ad before the episode'
   assert.equal(page.video.playCalls, 1);
 });
 
+test('slow ad delivery can finish during the expanded readiness grace period', () => {
+  const page = runWatchPage(1);
+  clickCenterPlay(page,false);
+  const overlay = getAdBreak(page);
+  const watchdog = page.timers.find(timer => timer.delay === 16000 && !timer.cleared);
+  assert.ok(overlay);
+  assert.ok(watchdog);
+
+  for (let second = 0; second < 12; second++) tickAd(page);
+  assert.equal(getAdBreak(page),overlay);
+  markAdReady(page);
+
+  const state = overlay.children[0].children.find(element => element.className === 'akwam-ad-state');
+  assert.equal(state.attributes['data-state'],'loaded');
+  assert.equal(watchdog.cleared,true);
+});
+
+test('a stalled ad frame still resumes playback after the expanded grace period', () => {
+  const page = runWatchPage(1);
+  clickCenterPlay(page,false);
+  const overlay = getAdBreak(page);
+  const watchdog = page.timers.find(timer => timer.delay === 16000 && !timer.cleared);
+  assert.ok(overlay);
+  assert.ok(watchdog);
+
+  watchdog.callback();
+
+  assert.equal(getAdBreak(page),undefined);
+  assert.equal(page.video.paused,false);
+  assert.equal(page.video.playCalls,1);
+  assert.equal(watchdog.cleared,true);
+});
+
 test('the ad countdown starts only after its frame is ready', () => {
   const page = runWatchPage(1);
   clickCenterPlay(page,false);
