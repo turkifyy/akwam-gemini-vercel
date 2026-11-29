@@ -572,13 +572,11 @@ const bootstrapScript = String.raw`(() => {
       const target = Math.min(requestedTime, Math.max(0,duration - 0.25));
       startPositionApplied.add(video);
       if (Math.abs(Number(video.currentTime) - target) < 1) {
-        adBreakStates.get(video)?.resetPlaybackPosition();
         return;
       }
       try {
         video.currentTime = target;
         lastPlaybackPositions.set(video,target);
-        adBreakStates.get(video)?.resetPlaybackPosition();
         if (activeWatchProgress) activeWatchProgress.currentTime = target;
       } catch (_) {
         startPositionApplied.delete(video);
@@ -632,12 +630,11 @@ const bootstrapScript = String.raw`(() => {
       let secondsRemaining = 0;
       let adDurationSeconds = 0;
       let savedPosition = 0;
-      let playbackPosition = Number.isFinite(video.currentTime) ? video.currentTime : 0;
       let shouldResume = false;
       let adActive = false;
+      let adReady = false;
       let openingAdShown = false;
       let openingAdPendingPlayback = false;
-      let seekStartPosition = null;
       let adStateName = 'loading';
       let adWatchdogTimer = null;
       let adSettled = false;
@@ -683,8 +680,14 @@ const bootstrapScript = String.raw`(() => {
         if (adSettled) return;
         adSettled = true;
         clearAdTimers();
-        if (outcome === 'ready' || outcome === 'loaded') setAdState('loaded','');
-        else closeAdBreak();
+        if (outcome === 'ready' || outcome === 'loaded') {
+          adReady = true;
+          setAdState('loaded','');
+          updateCountdown();
+          restartTicker();
+        } else {
+          closeAdBreak();
+        }
       }
 
       function startAd() {
@@ -721,26 +724,22 @@ const bootstrapScript = String.raw`(() => {
         else if (data.state === 'boot') setAdState('loading','جارٍ تحميل الإعلان…');
       }
 
-      function resetPlaybackPosition() {
-        if (!Number.isFinite(video.currentTime)) return;
-        playbackPosition = video.currentTime;
-      }
-
       function finishSeeking() {
-        const previousPosition = seekStartPosition ?? playbackPosition;
-        seekStartPosition = null;
         const currentPosition = Number(video.currentTime);
         if (!Number.isFinite(currentPosition)) return;
-        playbackPosition = currentPosition;
-        if (adActive || currentPosition <= previousPosition) return;
-        if (previousPosition >= nextAdBreakAt || currentPosition < nextAdBreakAt) return;
-        do {
-          nextAdBreakAt += adBreakIntervalSeconds;
-        } while (nextAdBreakAt <= currentPosition);
+        if (adActive || !openingAdShown || currentPosition < nextAdBreakAt) return;
+        nextAdBreakAt = currentPosition + adBreakIntervalSeconds;
         openAdBreak();
       }
 
       function updateCountdown() {
+        if (!adReady) {
+          adProgressFill.style.width = '0%';
+          adProgress.setAttribute('aria-valuenow','0');
+          adProgress.setAttribute('aria-valuetext','جارٍ تحميل الإعلان');
+          countdownLabel.textContent = 'إعلان ممول — جارٍ تحميل الإعلان…';
+          return;
+        }
         const progress = adDurationSeconds > 0
           ? Math.max(0,Math.min(1,(adDurationSeconds - secondsRemaining) / adDurationSeconds))
           : 0;
@@ -764,6 +763,7 @@ const bootstrapScript = String.raw`(() => {
         adFrame.src = 'about:blank';
         overlay.remove();
         adActive = false;
+        adReady = false;
         if (openingAdPendingPlayback) {
           openingAdPendingPlayback = false;
           resumePlayback();
@@ -785,6 +785,7 @@ const bootstrapScript = String.raw`(() => {
         if (shouldResume) video.pause();
         adDurationSeconds = Math.max(0,Math.floor(Number(durationSeconds) || 0));
         secondsRemaining = adDurationSeconds;
+        adReady = false;
         updateCountdown();
         if (mountInPlayer || document.fullscreenElement === player) {
           player.appendChild(overlay);
@@ -827,29 +828,22 @@ const bootstrapScript = String.raw`(() => {
         if (adActive) return;
         const currentPosition = Number(video.currentTime);
         if (video.ended) {
-          if (Number.isFinite(currentPosition)) playbackPosition = currentPosition;
           if (endedEvent && Number.isFinite(currentPosition) && currentPosition >= nextAdBreakAt) {
-            do {
-              nextAdBreakAt += adBreakIntervalSeconds;
-            } while (nextAdBreakAt <= currentPosition);
+            nextAdBreakAt = currentPosition + adBreakIntervalSeconds;
             openAdBreak();
           }
           return;
         }
         if (video.seeking) return;
         if (video.paused !== false || video.readyState < 2) {
-          if (Number.isFinite(currentPosition)) playbackPosition = currentPosition;
           return;
         }
         if (!openingAdShown) {
           showOpeningAd();
           return;
         }
-        playbackPosition = currentPosition;
         if (currentPosition >= nextAdBreakAt) {
-          do {
-            nextAdBreakAt += adBreakIntervalSeconds;
-          } while (nextAdBreakAt <= currentPosition);
+          nextAdBreakAt = currentPosition + adBreakIntervalSeconds;
           openAdBreak();
         }
       }
@@ -865,7 +859,6 @@ const bootstrapScript = String.raw`(() => {
 
       const controller = {
         updatePlaybackProgress,
-        resetPlaybackPosition,
         showOpeningAd,
         syncPlacement,
         isActive:() => adActive,
@@ -874,15 +867,12 @@ const bootstrapScript = String.raw`(() => {
       adBreakStates.set(video, controller);
       adBreakControllers.add(controller);
 
-      video.addEventListener('seeking',() => {
-        if (seekStartPosition === null) seekStartPosition = playbackPosition;
-      });
       video.addEventListener('seeked',finishSeeking);
-      video.addEventListener('ratechange',resetPlaybackPosition);
 
       let tickHandle = null;
       function tick() {
         if (adActive) {
+          if (!adReady) return;
           secondsRemaining = Math.max(0,secondsRemaining - 1);
           updateCountdown();
           if (secondsRemaining === 0) closeAdBreak();
@@ -2156,10 +2146,13 @@ function socialBarShellHtml(directUrl='') {
     '<style>html,body{margin:0;padding:0;width:100%;height:100%;overflow:hidden;background:transparent}' +
     '#akwam-direct-slot{position:absolute;inset:0;z-index:0;overflow:hidden;background:transparent}' +
     '#akwam-direct-link{position:absolute;inset:0;display:block;width:100%;height:100%;border:0;background:transparent}' +
-    '#akwam-sb-slot{position:fixed;top:50%;right:12px;z-index:2147483646;transform:translateY(-50%);display:grid;place-items:center;width:min(320px,calc(100vw - 24px));max-height:min(44vh,320px);padding:0;box-sizing:border-box;background:transparent;pointer-events:auto}' +
+    '#akwam-sb-slot{position:fixed;top:50%;left:50%;right:auto;z-index:2147483646;transform:translate(-50%,-50%);display:grid;place-items:center;width:min(320px,calc(100vw - 24px));max-height:min(44vh,320px);padding:0;box-sizing:border-box;background:transparent;pointer-events:auto;animation:akwam-social-bar-enter .42s cubic-bezier(.2,.8,.2,1) both}' +
     '#akwam-sb-slot iframe,#akwam-sb-slot div,[id^="container-"]{box-sizing:border-box!important;max-width:min(320px,calc(100vw - 24px))!important;max-height:min(44vh,320px)!important}' +
-    '#akwam-sb-slot [id^="container-"],body>[id^="container-"]{position:fixed!important;top:50%!important;right:12px!important;bottom:auto!important;left:auto!important;transform:translateY(-50%)!important;z-index:2147483646!important;width:min(320px,calc(100vw - 24px))!important}' +
-    '@media(max-width:600px){#akwam-sb-slot{right:8px;width:calc(100vw - 16px);max-height:40vh}#akwam-sb-slot [id^="container-"],body>[id^="container-"]{right:8px!important;width:calc(100vw - 16px)!important;max-height:40vh!important}}' +
+    '#akwam-sb-slot [id^="container-"],body>[id^="container-"]{position:fixed!important;top:50%!important;left:50%!important;right:auto!important;bottom:auto!important;transform:translate(-50%,-50%)!important;z-index:2147483646!important;width:min(320px,calc(100vw - 24px))!important}' +
+    'body>[id^="container-"]{animation:akwam-social-bar-enter .42s cubic-bezier(.2,.8,.2,1) both!important}' +
+    '@keyframes akwam-social-bar-enter{from{translate:100vw 0;opacity:0}to{translate:0 0;opacity:1}}' +
+    '@media(prefers-reduced-motion:reduce){#akwam-sb-slot,body>[id^="container-"]{animation:none!important;translate:none!important}}' +
+    '@media(max-width:600px){#akwam-sb-slot{width:calc(100vw - 16px);max-height:40vh}#akwam-sb-slot [id^="container-"],body>[id^="container-"]{left:50%!important;right:auto!important;width:calc(100vw - 16px)!important;max-height:40vh!important}}' +
     '</style></head><body><div id="akwam-direct-slot">' + directFrame + '</div><div id="akwam-sb-slot"></div><script>(function(){' +
     'var settled=false,ready=false,timer=null,poll=null;' +
     'function post(state){try{parent.postMessage({source:"akwam-ad-frame",state:state},"*")}catch(_){}}' +

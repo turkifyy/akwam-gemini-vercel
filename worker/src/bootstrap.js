@@ -572,13 +572,11 @@ export const bootstrapScript = String.raw`(() => {
       const target = Math.min(requestedTime, Math.max(0,duration - 0.25));
       startPositionApplied.add(video);
       if (Math.abs(Number(video.currentTime) - target) < 1) {
-        adBreakStates.get(video)?.resetPlaybackPosition();
         return;
       }
       try {
         video.currentTime = target;
         lastPlaybackPositions.set(video,target);
-        adBreakStates.get(video)?.resetPlaybackPosition();
         if (activeWatchProgress) activeWatchProgress.currentTime = target;
       } catch (_) {
         startPositionApplied.delete(video);
@@ -632,12 +630,11 @@ export const bootstrapScript = String.raw`(() => {
       let secondsRemaining = 0;
       let adDurationSeconds = 0;
       let savedPosition = 0;
-      let playbackPosition = Number.isFinite(video.currentTime) ? video.currentTime : 0;
       let shouldResume = false;
       let adActive = false;
+      let adReady = false;
       let openingAdShown = false;
       let openingAdPendingPlayback = false;
-      let seekStartPosition = null;
       let adStateName = 'loading';
       let adWatchdogTimer = null;
       let adSettled = false;
@@ -683,8 +680,14 @@ export const bootstrapScript = String.raw`(() => {
         if (adSettled) return;
         adSettled = true;
         clearAdTimers();
-        if (outcome === 'ready' || outcome === 'loaded') setAdState('loaded','');
-        else closeAdBreak();
+        if (outcome === 'ready' || outcome === 'loaded') {
+          adReady = true;
+          setAdState('loaded','');
+          updateCountdown();
+          restartTicker();
+        } else {
+          closeAdBreak();
+        }
       }
 
       function startAd() {
@@ -721,26 +724,22 @@ export const bootstrapScript = String.raw`(() => {
         else if (data.state === 'boot') setAdState('loading','جارٍ تحميل الإعلان…');
       }
 
-      function resetPlaybackPosition() {
-        if (!Number.isFinite(video.currentTime)) return;
-        playbackPosition = video.currentTime;
-      }
-
       function finishSeeking() {
-        const previousPosition = seekStartPosition ?? playbackPosition;
-        seekStartPosition = null;
         const currentPosition = Number(video.currentTime);
         if (!Number.isFinite(currentPosition)) return;
-        playbackPosition = currentPosition;
-        if (adActive || currentPosition <= previousPosition) return;
-        if (previousPosition >= nextAdBreakAt || currentPosition < nextAdBreakAt) return;
-        do {
-          nextAdBreakAt += adBreakIntervalSeconds;
-        } while (nextAdBreakAt <= currentPosition);
+        if (adActive || !openingAdShown || currentPosition < nextAdBreakAt) return;
+        nextAdBreakAt = currentPosition + adBreakIntervalSeconds;
         openAdBreak();
       }
 
       function updateCountdown() {
+        if (!adReady) {
+          adProgressFill.style.width = '0%';
+          adProgress.setAttribute('aria-valuenow','0');
+          adProgress.setAttribute('aria-valuetext','جارٍ تحميل الإعلان');
+          countdownLabel.textContent = 'إعلان ممول — جارٍ تحميل الإعلان…';
+          return;
+        }
         const progress = adDurationSeconds > 0
           ? Math.max(0,Math.min(1,(adDurationSeconds - secondsRemaining) / adDurationSeconds))
           : 0;
@@ -764,6 +763,7 @@ export const bootstrapScript = String.raw`(() => {
         adFrame.src = 'about:blank';
         overlay.remove();
         adActive = false;
+        adReady = false;
         if (openingAdPendingPlayback) {
           openingAdPendingPlayback = false;
           resumePlayback();
@@ -785,6 +785,7 @@ export const bootstrapScript = String.raw`(() => {
         if (shouldResume) video.pause();
         adDurationSeconds = Math.max(0,Math.floor(Number(durationSeconds) || 0));
         secondsRemaining = adDurationSeconds;
+        adReady = false;
         updateCountdown();
         if (mountInPlayer || document.fullscreenElement === player) {
           player.appendChild(overlay);
@@ -827,29 +828,22 @@ export const bootstrapScript = String.raw`(() => {
         if (adActive) return;
         const currentPosition = Number(video.currentTime);
         if (video.ended) {
-          if (Number.isFinite(currentPosition)) playbackPosition = currentPosition;
           if (endedEvent && Number.isFinite(currentPosition) && currentPosition >= nextAdBreakAt) {
-            do {
-              nextAdBreakAt += adBreakIntervalSeconds;
-            } while (nextAdBreakAt <= currentPosition);
+            nextAdBreakAt = currentPosition + adBreakIntervalSeconds;
             openAdBreak();
           }
           return;
         }
         if (video.seeking) return;
         if (video.paused !== false || video.readyState < 2) {
-          if (Number.isFinite(currentPosition)) playbackPosition = currentPosition;
           return;
         }
         if (!openingAdShown) {
           showOpeningAd();
           return;
         }
-        playbackPosition = currentPosition;
         if (currentPosition >= nextAdBreakAt) {
-          do {
-            nextAdBreakAt += adBreakIntervalSeconds;
-          } while (nextAdBreakAt <= currentPosition);
+          nextAdBreakAt = currentPosition + adBreakIntervalSeconds;
           openAdBreak();
         }
       }
@@ -865,7 +859,6 @@ export const bootstrapScript = String.raw`(() => {
 
       const controller = {
         updatePlaybackProgress,
-        resetPlaybackPosition,
         showOpeningAd,
         syncPlacement,
         isActive:() => adActive,
@@ -874,15 +867,12 @@ export const bootstrapScript = String.raw`(() => {
       adBreakStates.set(video, controller);
       adBreakControllers.add(controller);
 
-      video.addEventListener('seeking',() => {
-        if (seekStartPosition === null) seekStartPosition = playbackPosition;
-      });
       video.addEventListener('seeked',finishSeeking);
-      video.addEventListener('ratechange',resetPlaybackPosition);
 
       let tickHandle = null;
       function tick() {
         if (adActive) {
+          if (!adReady) return;
           secondsRemaining = Math.max(0,secondsRemaining - 1);
           updateCountdown();
           if (secondsRemaining === 0) closeAdBreak();

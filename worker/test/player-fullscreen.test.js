@@ -318,7 +318,8 @@ function runWatchPage(episode, sessionStorage = createStorage(), options = {}) {
     Date:class extends Date { static now() { return clock.now; } },
     setInterval(callback,delay) { const timer = {callback,delay}; intervals.push(timer); return timer; },
     setTimeout(callback,delay) { const timer = {callback,delay}; timers.push(timer); return timer; },
-     clearTimeout(timer) { if (timer) timer.cleared = true; }
+    clearTimeout(timer) { if (timer) timer.cleared = true; },
+    clearInterval(timer) { if (timer) timer.cleared = true; }
   };
   if (orientation) context.screen = {orientation};
 
@@ -340,10 +341,11 @@ function dispatchVideoEvent(page, name) {
   for (const callback of page.videoListeners.get(name) || []) callback();
 }
 
-function clickCenterPlay(page) {
+function clickCenterPlay(page, ready=true) {
   const button = page.player.querySelector('.akwam-player-center-button');
   assert.ok(button);
   button.dispatch('click',{stopPropagation() {}});
+  if (ready) markAdReady(page);
 }
 
 function clickSeriesPoster(page) {
@@ -359,6 +361,21 @@ function clickSeriesPoster(page) {
 
 function getAdBreak(page) {
   return [...page.body.children,...page.player.children].find(element => element.className.includes('akwam-ad-break'));
+}
+
+function tickAd(page) {
+  const timer = page.intervals.filter(item => item.delay === 1000 && !item.cleared).at(-1);
+  assert.ok(timer);
+  timer.callback();
+}
+
+function markAdReady(page) {
+  const overlay = getAdBreak(page);
+  const frame = overlay?.children[0]?.children.find(element => element.tagName === 'iframe');
+  const message = page.windowListeners.get('message')?.at(-1);
+  assert.ok(frame);
+  assert.ok(message);
+  message({source:frame.contentWindow,data:{source:'akwam-ad-frame',state:'ready'}});
 }
 
 test('only smartphones receive the standalone portrait manifest', async () => {
@@ -423,7 +440,7 @@ test('the center play click requests fullscreen, skips the intro, and shows the 
   assert.equal(page.player.children.includes(overlay), true);
   assert.equal(page.video.paused, true);
 
-  const tick = page.intervals.find(timer => timer.delay === 1000).callback;
+  const tick = () => tickAd(page);
   for (let second = 0; second < 15; second++) tick();
   assert.equal(getAdBreak(page), undefined);
   assert.equal(page.video.playCalls, 1);
@@ -443,7 +460,7 @@ test('a click before metadata seeks as soon as the adaptive stream exposes durat
   assert.equal(page.video.currentTime, 85);
   assert.equal(page.actions.at(-1), 'seek');
 
-  const tick = page.intervals.find(timer => timer.delay === 1000).callback;
+  const tick = () => tickAd(page);
   for (let second = 0; second < 15; second++) tick();
   assert.equal(page.video.playCalls, 1);
   assert.equal(page.video.paused, false);
@@ -533,7 +550,7 @@ test('the sponsored link and other external links cannot open popups', () => {
 test('skipping the intro cannot bypass the fifteen-second ad before the episode', () => {
   const page = runWatchPage(1);
   clickCenterPlay(page);
-  const tick = page.intervals.find(timer => timer.delay === 1000).callback;
+  const tick = () => tickAd(page);
 
   assert.equal(page.video.currentTime, 85);
   assert.equal(page.video.paused, true);
@@ -559,10 +576,33 @@ test('skipping the intro cannot bypass the fifteen-second ad before the episode'
   assert.equal(page.video.playCalls, 1);
 });
 
+test('the ad countdown starts only after its frame is ready', () => {
+  const page = runWatchPage(1);
+  clickCenterPlay(page,false);
+  const overlay = getAdBreak(page);
+  const progress = overlay.children[0].children.find(element => element.className === 'akwam-ad-progress');
+  const tick = () => tickAd(page);
+
+  for (let second = 0; second < 12; second++) tick();
+  assert.ok(getAdBreak(page));
+  assert.match(overlay.children[1].textContent, /جارٍ تحميل الإعلان/);
+  assert.equal(progress.attributes['aria-valuenow'], '0');
+
+  markAdReady(page);
+  assert.match(overlay.children[1].textContent, /15 ثوانٍ$/);
+  for (let second = 0; second < 14; second++) tick();
+  assert.ok(getAdBreak(page));
+  assert.match(overlay.children[1].textContent, /1 ثوانٍ$/);
+  tick();
+
+  assert.equal(getAdBreak(page), undefined);
+  assert.equal(page.video.playCalls, 1);
+});
+
 test('fullscreen ad pauses at the exact position and resumes after forty-five seconds', () => {
   const page = runWatchPage(1);
   clickCenterPlay(page);
-  const tick = page.intervals.find(timer => timer.delay === 1000).callback;
+  const tick = () => tickAd(page);
 
   const openingOverlay = getAdBreak(page);
   assert.ok(openingOverlay);
@@ -609,11 +649,11 @@ test('fullscreen ad pauses at the exact position and resumes after forty-five se
   assert.equal(adState.attributes['aria-live'], 'polite');
   assert.equal(adState.hidden, false);
   assert.equal(adState.attributes['data-state'], 'loading');
-  assert.match(countdown.textContent, /45 ثوانٍ$/);
+  assert.match(countdown.textContent, /جارٍ تحميل الإعلان/);
   assert.equal(adProgress.attributes.role, 'progressbar');
   assert.equal(adProgress.attributes['aria-label'], 'تقدم الإعلان');
   assert.equal(adProgress.attributes['aria-valuenow'], '0');
-  assert.equal(adProgressFill.style.width, '0.0%');
+  assert.equal(adProgressFill.style.width, '0%');
   assert.equal(page.video.paused, true);
   assert.equal(page.video.pauseCalls, 1);
   assert.equal(page.player.classList.contains('akwam-immersive-player'), true);
@@ -624,6 +664,8 @@ test('fullscreen ad pauses at the exact position and resumes after forty-five se
     source:adFrame.contentWindow,
     data:{source:'akwam-ad-frame', state:'ready'}
   });
+  assert.match(countdown.textContent, /45 ثوانٍ$/);
+  assert.equal(adProgressFill.style.width, '0.0%');
   assert.equal(adState.attributes['data-state'], 'loaded');
   assert.equal(adState.hidden, true);
   const playerStyles = page.mobileSearchStyles.map(style => style.textContent).join('\n');
@@ -650,7 +692,7 @@ test('fullscreen ad pauses at the exact position and resumes after forty-five se
 test('the ad slot uses the worker endpoint and the Social Bar shell drives its state', () => {
   const page = runWatchPage(1);
   clickCenterPlay(page);
-  const tick = page.intervals.find(timer => timer.delay === 1000).callback;
+  const tick = () => tickAd(page);
   for (let second = 0; second < 15; second++) tick();
   page.video.currentTime = 599;
   page.video.seeking = true;
@@ -707,7 +749,7 @@ test('SEO-hosted watch pages load the ad shell from the Worker origin', () => {
 test('an empty fallback closes the break silently instead of showing an error page', () => {
   const page = runWatchPage(1);
   clickCenterPlay(page);
-  const tick = page.intervals.find(timer => timer.delay === 1000).callback;
+  const tick = () => tickAd(page);
   for (let second = 0; second < 15; second++) tick();
   page.video.currentTime = 599;
   page.video.seeking = true;
@@ -757,7 +799,7 @@ test('playing from minute nine triggers the minute-ten ad before episode advance
     nextEpisodeUrl:'https://worker.example/site/en/watch/181288/102322/show/episode-2'
   });
   clickCenterPlay(page);
-  const tick = page.intervals.find(timer => timer.delay === 1000).callback;
+  const tick = () => tickAd(page);
   page.video.currentTime = 540;
   page.video.seeking = true;
   dispatchVideoEvent(page,'seeking');
@@ -800,7 +842,7 @@ test('seeking near the episode end does not advance or exit fullscreen', () => {
 test('the opening ad runs once and never interrupts the episode again', () => {
   const page = runWatchPage(1);
   clickCenterPlay(page);
-  const tick = page.intervals.find(timer => timer.delay === 1000).callback;
+  const tick = () => tickAd(page);
   for (let second = 0; second < 15; second++) tick();
   assert.equal(getAdBreak(page), undefined);
   assert.equal(page.video.paused, false);
@@ -819,7 +861,7 @@ test('an episode ending at the ad mark waits for the ad before advancing', () =>
     duration:600,
     nextEpisodeUrl:'https://worker.example/site/en/watch/181288/102322/show/episode-2'
   });
-  const tick = page.intervals.find(timer => timer.delay === 1000).callback;
+  const tick = () => tickAd(page);
   page.video.currentTime = 600;
   page.video.paused = true;
   page.video.ended = true;
@@ -828,6 +870,7 @@ test('an episode ending at the ad mark waits for the ad before advancing', () =>
   assert.ok(getAdBreak(page));
   assert.equal(page.navigation.length, 0);
   assert.equal(page.player.classList.contains('akwam-immersive-player'), false);
+  markAdReady(page);
 
   for (let second = 0; second < 44; second++) tick();
   assert.equal(page.navigation.length, 0);
@@ -840,7 +883,7 @@ test('an episode ending at the ad mark waits for the ad before advancing', () =>
 test('paused time does not count toward the next ad break', () => {
   const page = runWatchPage(1);
   clickCenterPlay(page);
-  const tick = page.intervals.find(timer => timer.delay === 1000).callback;
+  const tick = () => tickAd(page);
   for (let second = 0; second < 15; second++) tick();
   assert.equal(page.video.paused, false);
 
@@ -857,13 +900,14 @@ test('paused time does not count toward the next ad break', () => {
   page.video.currentTime += 1;
   dispatchVideoEvent(page,'timeupdate');
   assert.ok(getAdBreak(page));
+  markAdReady(page);
   assert.match(getAdBreak(page).children[1].textContent, /45 ثوانٍ$/);
 });
 
 test('a manual seek across the scheduled ad mark triggers one ad immediately', () => {
   const page = runWatchPage(1);
   clickCenterPlay(page);
-  const tick = page.intervals.find(timer => timer.delay === 1000).callback;
+  const tick = () => tickAd(page);
   for (let second = 0; second < 15; second++) tick();
   assert.equal(page.video.playCalls, 1);
 
@@ -874,6 +918,7 @@ test('a manual seek across the scheduled ad mark triggers one ad immediately', (
   dispatchVideoEvent(page,'seeked');
   const overlay = getAdBreak(page);
   assert.ok(overlay);
+  markAdReady(page);
   assert.match(overlay.children[1].textContent, /45 ثوانٍ$/);
   assert.equal(page.video.paused, true);
 
@@ -888,10 +933,76 @@ test('a manual seek across the scheduled ad mark triggers one ad immediately', (
   assert.equal(getAdBreak(page), undefined);
 });
 
+test('a manual seek while paused shows the ad without resuming the video', () => {
+  const page = runWatchPage(1);
+  clickCenterPlay(page);
+  const tick = () => tickAd(page);
+  for (let second = 0; second < 15; second++) tick();
+  page.video.paused = true;
+
+  page.video.currentTime = 600;
+  page.video.seeking = true;
+  dispatchVideoEvent(page,'seeking');
+  page.video.seeking = false;
+  dispatchVideoEvent(page,'seeked');
+  assert.ok(getAdBreak(page));
+  assert.equal(page.video.paused, true);
+
+  markAdReady(page);
+  for (let second = 0; second < 45; second++) tick();
+  assert.equal(getAdBreak(page), undefined);
+  assert.equal(page.video.currentTime, 600);
+  assert.equal(page.video.paused, true);
+  assert.equal(page.video.playCalls, 1);
+});
+
+test('manual seeks keep ten-minute ad spacing on a three-hour episode', () => {
+  const page = runWatchPage(1, undefined, {duration:10800});
+  clickCenterPlay(page);
+  const tick = () => tickAd(page);
+  for (let second = 0; second < 15; second++) tick();
+
+  const seekTo = position => {
+    page.video.seeking = true;
+    dispatchVideoEvent(page,'seeking');
+    page.video.currentTime = position;
+    page.video.seeking = false;
+    dispatchVideoEvent(page,'seeked');
+  };
+  const finishAd = () => {
+    markAdReady(page);
+    for (let second = 0; second < 45; second++) tick();
+    assert.equal(getAdBreak(page), undefined);
+  };
+
+  seekTo(1375);
+  assert.ok(getAdBreak(page));
+  finishAd();
+  assert.equal(page.video.currentTime, 1375);
+
+  seekTo(1974);
+  assert.equal(getAdBreak(page), undefined);
+  page.video.currentTime = 1975;
+  dispatchVideoEvent(page,'timeupdate');
+  assert.ok(getAdBreak(page));
+  finishAd();
+
+  let position = 1975;
+  for (let interval = 0; interval < 14; interval++) {
+    position += 600;
+    page.video.currentTime = position;
+    dispatchVideoEvent(page,'timeupdate');
+    assert.ok(getAdBreak(page), 'expected an ad at ' + position + ' seconds');
+    finishAd();
+  }
+  assert.equal(position, 10375);
+  assert.equal(page.video.paused, false);
+});
+
 test('non-immersive ads remain constrained to the video player', () => {
   const page = runWatchPage(1);
   clickCenterPlay(page);
-  const tick = page.intervals.find(timer => timer.delay === 1000).callback;
+  const tick = () => tickAd(page);
   for (let second = 0; second < 15; second++) tick();
   clickFullscreen(page);
   assert.equal(page.player.classList.contains('akwam-immersive-player'), false);
@@ -922,7 +1033,7 @@ test('exiting fullscreen during the opening ad keeps it inside the player', () =
   assert.equal(overlay.className, 'akwam-ad-break');
   assert.match(overlay.children[1].textContent, /ثوانٍ$/);
 
-  const tick = page.intervals.find(timer => timer.delay === 1000).callback;
+  const tick = () => tickAd(page);
   for (let second = 0; second < 15; second++) tick();
   assert.equal(getAdBreak(page), undefined);
   assert.equal(page.video.paused, false);
@@ -931,7 +1042,7 @@ test('exiting fullscreen during the opening ad keeps it inside the player', () =
 test('exiting fullscreen during a mid-roll ad keeps it inside the player', () => {
   const page = runWatchPage(1);
   clickCenterPlay(page);
-  const tick = page.intervals.find(timer => timer.delay === 1000).callback;
+  const tick = () => tickAd(page);
   for (let second = 0; second < 15; second++) tick();
   assert.equal(page.player.classList.contains('akwam-immersive-player'), true);
 

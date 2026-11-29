@@ -337,7 +337,7 @@ test('injected scripts bypass stale browser caches', async () => {
   }
 });
 
-test('the ad frame combines only frame-safe Direct Links with a right-side Social Bar', async () => {
+test('the ad frame combines only frame-safe Direct Links with a centered Social Bar', async () => {
   const bootstrap = await readFile(new URL('../src/bootstrap.js', import.meta.url), 'utf8');
   const env = {ALLOWED_PARENT_ORIGINS:'https://series.example.vercel.app'};
   const socialBar = /https:\/\/bancadeltempoidea\.org\/14\/8a3f583cff4b21baa241982099a374f0/;
@@ -348,7 +348,8 @@ test('the ad frame combines only frame-safe Direct Links with a right-side Socia
   assert.match(shellHtml, socialBar);
   assert.match(shellHtml, /akwam-ad-frame/);
   assert.doesNotMatch(shellHtml, /id="akwam-direct-link"/);
-  assert.match(shellHtml, /#akwam-sb-slot\{[^}]*right:12px/);
+  assert.match(shellHtml, /#akwam-sb-slot\{[^}]*top:50%;left:50%;right:auto[^}]*transform:translate\(-50%,-50%\)/);
+  assert.match(shellHtml, /@keyframes akwam-social-bar-enter\{from\{translate:100vw 0;opacity:0\}to\{translate:0 0;opacity:1\}\}/);
   assert.match(shell.headers.get('Content-Security-Policy'), /frame-ancestors 'self'/);
   assert.equal(shell.headers.get('X-Frame-Options'), null);
   assert.equal(shell.headers.get('Cache-Control'), 'no-store');
@@ -387,7 +388,7 @@ test('the ad frame combines only frame-safe Direct Links with a right-side Socia
     assert.match(creativeHtml, /id="akwam-direct-link"[^>]+src="https:\/\/asiafilm\.org\/4\/x"/);
     assert.match(creativeHtml, /sandbox="allow-scripts allow-same-origin allow-forms"/);
     assert.match(creativeHtml, socialBar);
-    assert.match(creativeHtml, /#akwam-sb-slot\{[^}]*right:12px/);
+    assert.match(creativeHtml, /#akwam-sb-slot\{[^}]*top:50%;left:50%;right:auto[^}]*transform:translate\(-50%,-50%\)/);
 
     globalThis.fetch = async () => new Response('<html><head><meta http-equiv="refresh" content="0;url=https://advertiser.example/"></head><body>' + 'x'.repeat(400) + '</body></html>', {status:200, headers:{'content-type':'text/html'}});
     const redirectAd = await worker.fetch(new Request(workerUrl + '/__bridge/ad-frame?u=' + encodeURIComponent('https://asiafilm.org/4/x')), embedEnv);
