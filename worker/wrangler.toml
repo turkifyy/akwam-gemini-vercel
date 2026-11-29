@@ -5,6 +5,7 @@ compatibility_date = "2026-11-17"
 [vars]
 UPSTREAM_HOST = "akwam.ss"
 GEMINI_MODEL = "gemini-3.5-flash-lite"
+AD_FRAME_EMBED = "1"
 ALLOWED_PARENT_ORIGINS = "https://turkifyseries.vercel.app,https://akwam-gemini-vercel.vercel.app"
 
 [[ratelimits]]

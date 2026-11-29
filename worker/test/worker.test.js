@@ -357,16 +357,18 @@ test('the ad frame endpoint falls back to the Social Bar and never embeds an uns
 
   const realFetch = globalThis.fetch;
   const probe = headers => async () => new Response('<html><body><p>' + 'x'.repeat(400) + '</p></body></html>', {status:200, headers});
+  const embedEnv = {...env, AD_FRAME_EMBED:'1'};
   try {
     globalThis.fetch = probe({'content-type':'text/html','x-frame-options':'SAMEORIGIN'});
-    const blocked = await worker.fetch(new Request(workerUrl + '/__bridge/ad-frame?u=' + encodeURIComponent('https://asiafilm.org/4/x')), env);
+    const blocked = await worker.fetch(new Request(workerUrl + '/__bridge/ad-frame?u=' + encodeURIComponent('https://asiafilm.org/4/x')), embedEnv);
     assert.equal(blocked.status, 200);
     assert.equal(blocked.headers.get('Location'), null);
     assert.match(await blocked.text(), socialBar);
 
     globalThis.fetch = probe({'content-type':'text/html','content-security-policy':"frame-ancestors 'self'"});
-    const cspBlocked = await worker.fetch(new Request(workerUrl + '/__bridge/ad-frame?u=' + encodeURIComponent('https://asiafilm.org/4/x')), env);
+    const cspBlocked = await worker.fetch(new Request(workerUrl + '/__bridge/ad-frame?u=' + encodeURIComponent('https://asiafilm.org/4/x')), embedEnv);
     assert.equal(cspBlocked.headers.get('Location'), null);
+    assert.match(await cspBlocked.text(), socialBar);
 
     globalThis.fetch = probe({'content-type':'text/html'});
     const frameable = await worker.fetch(new Request(workerUrl + '/__bridge/ad-frame?u=' + encodeURIComponent('https://asiafilm.org/4/x')), env);
@@ -374,7 +376,6 @@ test('the ad frame endpoint falls back to the Social Bar and never embeds an uns
     assert.equal(frameable.headers.get('Location'), null);
     assert.match(await frameable.text(), socialBar);
 
-    const embedEnv = {...env, AD_FRAME_EMBED:'1'};
     const creativeAd = await worker.fetch(new Request(workerUrl + '/__bridge/ad-frame?u=' + encodeURIComponent('https://asiafilm.org/4/x')), embedEnv);
     assert.equal(creativeAd.status, 302);
     assert.equal(creativeAd.headers.get('Location'), 'https://asiafilm.org/4/x');
@@ -401,6 +402,11 @@ test('the ad frame endpoint falls back to the Social Bar and never embeds an uns
   assert.match(bootstrap, /akwam-ad-frame/);
   assert.doesNotMatch(bootstrap, /frame\.src = directAdUrl/);
   assert.doesNotMatch(bootstrap, /allow-popups|allow-top-navigation/);
+});
+
+test('Wrangler enables only the guarded ad-frame embedding path', async () => {
+  const config = await readFile(new URL('../wrangler.toml', import.meta.url), 'utf8');
+  assert.match(config, /^AD_FRAME_EMBED\s*=\s*"1"$/m);
 });
 
 test('Korean and foreign archive posters keep labels when titles need no translation', async () => {
