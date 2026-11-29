@@ -2,6 +2,10 @@ name = "turkifyseries"
 main = "src/index.js"
 compatibility_date = "2026-11-17"
 
+[observability]
+enabled = true
+head_sampling_rate = 1
+
 [vars]
 UPSTREAM_HOST = "akwam.ss"
 GEMINI_MODEL = "gemini-3.5-flash-lite"
