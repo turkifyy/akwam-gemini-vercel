@@ -419,7 +419,11 @@ export const bootstrapScript = String.raw`(() => {
       '.akwam-ad-countdown{position:absolute!important;top:14px!important;left:14px!important;z-index:4!important;padding:8px 12px!important;border:1px solid #ffffff30!important;border-radius:8px!important;color:#fff!important;background:#000b!important;font:600 14px/1.4 system-ui,sans-serif!important;pointer-events:none!important}' +
       '.akwam-ad-progress{position:absolute!important;left:0!important;right:0!important;bottom:0!important;z-index:5!important;height:9px!important;overflow:hidden!important;background:#ffffffaa!important;box-shadow:0 0 14px #000b!important;pointer-events:none!important}' +
       '.akwam-ad-progress-fill{display:block!important;width:0;height:100%!important;background:linear-gradient(90deg,#ffbd00,#fff06a)!important;box-shadow:0 0 12px #ffcf33cc!important;transition:width 1s linear!important}' +
-      '@media(max-width:600px){.akwam-ad-countdown{top:12px!important;left:12px!important;padding:6px 9px!important;font-size:12px!important}.akwam-ad-progress{height:8px!important}}';
+      '.akwam-ad-navigation{position:absolute!important;top:14px!important;right:14px!important;z-index:6!important;display:flex!important;gap:8px!important;direction:rtl!important;pointer-events:auto!important}' +
+      '.akwam-ad-navigation[hidden]{display:none!important}' +
+      '.akwam-ad-navigation button{padding:9px 12px!important;border:1px solid #ffffff45!important;border-radius:999px!important;color:#fff!important;background:#10150df2!important;box-shadow:0 4px 16px #0008!important;font:600 13px/1.2 system-ui,sans-serif!important;cursor:pointer!important}' +
+      '.akwam-ad-navigation button:focus-visible{outline:2px solid #d5f287!important;outline-offset:2px!important}' +
+      '@media(max-width:600px){.akwam-ad-countdown{top:12px!important;left:12px!important;padding:6px 9px!important;font-size:12px!important}.akwam-ad-progress{height:8px!important}.akwam-ad-navigation{top:10px!important;right:10px!important;gap:6px!important}.akwam-ad-navigation button{padding:8px 10px!important;font-size:12px!important}}';
     (document.head || document.documentElement).appendChild(immersiveStyle);
 
     function setImmersive(player, active) {
@@ -621,6 +625,21 @@ export const bootstrapScript = String.raw`(() => {
       adProgress.appendChild(adProgressFill);
       adFrameShell.appendChild(adProgress);
 
+      const adNavigation = document.createElement('div');
+      adNavigation.className = 'akwam-ad-navigation';
+      adNavigation.hidden = true;
+      adNavigation.setAttribute('aria-label','التنقل داخل الإعلان');
+      const adReturnButton = document.createElement('button');
+      adReturnButton.type = 'button';
+      adReturnButton.textContent = 'العودة للإعلان';
+      adReturnButton.setAttribute('aria-label','العودة إلى إعلان Social Bar');
+      const adContinueButton = document.createElement('button');
+      adContinueButton.type = 'button';
+      adContinueButton.textContent = 'متابعة الفيديو';
+      adContinueButton.setAttribute('aria-label','إغلاق الإعلان ومتابعة الفيديو');
+      adNavigation.append(adReturnButton,adContinueButton);
+      adFrameShell.appendChild(adNavigation);
+
       const countdownLabel = document.createElement('div');
       countdownLabel.className = 'akwam-ad-countdown';
       countdownLabel.setAttribute('aria-live','assertive');
@@ -639,6 +658,8 @@ export const bootstrapScript = String.raw`(() => {
       let adStateName = 'loading';
       let adWatchdogTimer = null;
       let adSettled = false;
+      let adNavigationActive = false;
+      let adReturning = false;
 
       const directAdUrl = 'https://asiafilm.org/4/397db7f27bcb1e058e7ac9ba2a034a28';
 
@@ -694,6 +715,9 @@ export const bootstrapScript = String.raw`(() => {
       function startAd() {
         clearAdTimers();
         adSettled = false;
+        adNavigationActive = false;
+        adReturning = false;
+        adNavigation.hidden = true;
         if (adFrame) adFrame.remove();
         adFrame = makeAdFrame('allow-scripts allow-same-origin allow-forms');
         const frame = adFrame;
@@ -720,9 +744,36 @@ export const bootstrapScript = String.raw`(() => {
         if (!adFrame || event.source !== adFrame.contentWindow) return;
         const data = event.data;
         if (!data || data.source !== 'akwam-ad-frame') return;
-        if (data.state === 'ready') settleAd('ready');
-        else if (data.state === 'empty' || data.state === 'error') settleAd('failed');
-        else if (data.state === 'boot') setAdState('loading','جارٍ تحميل الإعلان…');
+        if (data.state === 'navigation') {
+          if (!adSettled) settleAd('ready');
+          adReturning = false;
+          adNavigationActive = true;
+          adNavigation.hidden = false;
+          updateCountdown();
+        } else if (data.state === 'ready') {
+          if (adReturning) {
+            adReturning = false;
+            adNavigationActive = false;
+            adNavigation.hidden = true;
+            adReady = true;
+            setAdState('loaded','');
+            updateCountdown();
+          } else {
+            settleAd('ready');
+          }
+        } else if (data.state === 'empty' || data.state === 'error') {
+          if (adReturning) {
+            adReturning = false;
+            adNavigationActive = true;
+            adNavigation.hidden = false;
+            setAdState('error','تعذر إعادة تحميل الإعلان. يمكنك متابعة الفيديو.');
+            updateCountdown();
+          } else {
+            settleAd('failed');
+          }
+        } else if (data.state === 'boot') {
+          setAdState('loading',adReturning ? 'جارٍ العودة إلى الإعلان…' : 'جارٍ تحميل الإعلان…');
+        }
       }
 
       function finishSeeking() {
@@ -734,6 +785,11 @@ export const bootstrapScript = String.raw`(() => {
       }
 
       function updateCountdown() {
+        if (adNavigationActive) {
+          adProgress.setAttribute('aria-valuetext','موقع المعلن مفتوح داخل إطار الإعلان');
+          countdownLabel.textContent = 'تتصفح موقع المعلن داخل مشغل الفيديو';
+          return;
+        }
         if (!adReady) {
           adProgressFill.style.width = '0%';
           adProgress.setAttribute('aria-valuenow','0');
@@ -760,6 +816,9 @@ export const bootstrapScript = String.raw`(() => {
       function closeAdBreak() {
         clearAdTimers();
         window.removeEventListener?.('message',handleAdMessage);
+        adNavigationActive = false;
+        adReturning = false;
+        adNavigation.hidden = true;
         adFrame.srcdoc = '';
         adFrame.src = 'about:blank';
         overlay.remove();
@@ -781,6 +840,8 @@ export const bootstrapScript = String.raw`(() => {
 
       function openAdBreak(durationSeconds=adBreakDurationSeconds, mountInPlayer=false) {
         adActive = true;
+        adNavigationActive = false;
+        adReturning = false;
         savedPosition = Number.isFinite(video.currentTime) ? video.currentTime : 0;
         shouldResume = video.paused === false && !video.ended;
         if (shouldResume) video.pause();
@@ -873,7 +934,7 @@ export const bootstrapScript = String.raw`(() => {
       let tickHandle = null;
       function tick() {
         if (adActive) {
-          if (!adReady) return;
+          if (!adReady || adNavigationActive) return;
           secondsRemaining = Math.max(0,secondsRemaining - 1);
           updateCountdown();
           if (secondsRemaining === 0) closeAdBreak();
@@ -890,6 +951,19 @@ export const bootstrapScript = String.raw`(() => {
         tickHandle = setInterval(tick,1000);
       }
       restartTicker();
+
+      adReturnButton.addEventListener('click',() => {
+        if (!adFrame || !adActive) return;
+        adReturning = true;
+        adNavigationActive = true;
+        adNavigation.hidden = false;
+        setAdState('loading','جارٍ العودة إلى الإعلان…');
+        const src = adFrameUrl();
+        if (src) adFrame.src = src;
+        else setAdState('error','تعذر إعادة تحميل الإعلان. يمكنك متابعة الفيديو.');
+        updateCountdown();
+      });
+      adContinueButton.addEventListener('click',closeAdBreak);
     }
 
     let customPlayerStyle;

@@ -338,8 +338,12 @@ function socialBarShellHtml(directUrl='') {
     '@media(prefers-reduced-motion:reduce){#akwam-sb-slot,body>[id^="container-"]{animation:none!important;translate:none!important}}' +
     '@media(max-width:600px){#akwam-sb-slot{width:calc(100vw - 16px);max-height:40vh}#akwam-sb-slot [id^="container-"],body>[id^="container-"]{left:50%!important;right:auto!important;width:calc(100vw - 16px)!important;max-height:40vh!important}}' +
     '</style></head><body><div id="akwam-direct-slot">' + directFrame + '</div><div id="akwam-sb-slot"></div><script>(function(){' +
-    'var settled=false,ready=false,timer=null,poll=null;' +
+    'var settled=false,ready=false,timer=null,poll=null,trustedClick=false,navigationStarted=false;' +
     'function post(state){try{parent.postMessage({source:"akwam-ad-frame",state:state},"*")}catch(_){}}' +
+    'function navigate(url){if(!trustedClick)return false;var target;try{target=new URL(String(url),location.href)}catch(_){return false}if(target.protocol!=="https:")return false;if(navigationStarted)return true;navigationStarted=true;post("navigation");try{location.assign(target.href);return true}catch(_){navigationStarted=false;return false}}' +
+    'window.open=function(url){return navigate(url)?window:null};' +
+    'document.addEventListener("click",function(event){if(event.isTrusted)trustedClick=true;setTimeout(function(){trustedClick=false},0)},true);' +
+    'document.addEventListener("click",function(event){if(!event.isTrusted)return;var node=event.target&&event.target.nodeType===1?event.target:event.target&&event.target.parentElement;var anchor=node&&node.closest?node.closest("a[href]"):null;if(!anchor)return;var href=anchor.getAttribute("href")||"";if(!href||/^\\s*(?:#|javascript:|data:|mailto:|tel:)/i.test(href))return;if(navigate(anchor.href))event.preventDefault()},false);' +
     'function stop(){if(timer){clearTimeout(timer);timer=null}if(poll){clearInterval(poll);poll=null}}' +
     'function finish(state){if(settled)return;settled=true;stop();post(state)}' +
     'function check(){if(settled)return;var el=document.querySelector("iframe[id^=\\"container-\\"],div[id^=\\"container-\\"],#akwam-sb-slot>*");if(!el)return;' +

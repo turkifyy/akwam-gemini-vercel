@@ -11,6 +11,44 @@ function inlineNavigationScript(html) {
     .find(source => source.includes('const navigationLabels')) || '';
 }
 
+function runAdShellScript(source) {
+  const listeners = [];
+  const messages = [];
+  const assignments = [];
+  const popupCalls = [];
+  const body = {appendChild() {}};
+  const document = {
+    body,
+    addEventListener(name,callback,capture=false) { listeners.push({name,callback,capture}); },
+    getElementById() { return null; },
+    querySelector() { return null; },
+    createElement(tagName) {
+      return {tagName,attributes:{},setAttribute(name,value) { this.attributes[name] = value; }};
+    }
+  };
+  const window = {
+    open(...args) { popupCalls.push(args); return null; },
+    addEventListener() {}
+  };
+  const location = {
+    href:'https://worker.example/__bridge/ad-frame',
+    assign(url) { assignments.push(url); }
+  };
+  class TestMutationObserver { observe() {} }
+
+  runInNewContext(source, {
+    window,document,location,URL,
+    parent:{postMessage(message,target) { messages.push({message,target}); }},
+    MutationObserver:TestMutationObserver,
+    setTimeout() { return 1; },
+    clearTimeout() {},
+    setInterval() { return 1; },
+    clearInterval() {}
+  });
+
+  return {listeners,messages,assignments,popupCalls,window};
+}
+
 test('episode headings remove only a repeated episode number', () => {
   const source = bootstrapScript.match(/function normalizeEpisodeTitle\(value\) \{[\s\S]*?\n  \}/)?.[0];
   assert.ok(source);
@@ -347,6 +385,9 @@ test('the ad frame combines only frame-safe Direct Links with a centered Social 
   const shellHtml = await shell.text();
   assert.match(shellHtml, socialBar);
   assert.match(shellHtml, /akwam-ad-frame/);
+  assert.match(shellHtml, /window\.open=function\(url\)/);
+  assert.match(shellHtml, /post\("navigation"\)/);
+  assert.match(shellHtml, /target\.protocol!=="https:"/);
   assert.match(shellHtml, /timer=setTimeout\(function\(\)\{if\(!ready\)finish\("empty"\)\},15000\);/);
   assert.doesNotMatch(shellHtml, /id="akwam-direct-link"/);
   assert.match(shellHtml, /#akwam-sb-slot\{[^}]*top:50%;left:50%;right:auto[^}]*transform:translate\(-50%,-50%\)/);
@@ -412,8 +453,47 @@ test('the ad frame combines only frame-safe Direct Links with a centered Social 
   assert.match(bootstrap, /__bridge\/ad-frame/);
   assert.match(bootstrap, /settleAd\('failed'\)/);
   assert.match(bootstrap, /akwam-ad-frame/);
+  assert.match(bootstrap, /تتصفح موقع المعلن داخل مشغل الفيديو/);
   assert.doesNotMatch(bootstrap, /frame\.src = directAdUrl/);
   assert.doesNotMatch(bootstrap, /allow-popups|allow-top-navigation/);
+});
+
+test('Social Bar click-through stays in the ad frame and requires a trusted click', async () => {
+  const response = await worker.fetch(new Request(workerUrl + '/__bridge/ad-frame', {}), {});
+  const html = await response.text();
+  const script = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)]
+    .map(match => match[1])
+    .find(source => source.includes('function navigate(url)'));
+  assert.ok(script);
+
+  const popup = runAdShellScript(script);
+  const capture = popup.listeners.find(listener => listener.name === 'click' && listener.capture).callback;
+  capture({isTrusted:false});
+  assert.equal(popup.window.open('https://advertiser.example/landing','_blank'),null);
+  assert.deepEqual(popup.assignments,[]);
+
+  capture({isTrusted:true});
+  assert.equal(popup.window.open('https://advertiser.example/landing','_blank'),popup.window);
+  assert.deepEqual(popup.assignments,['https://advertiser.example/landing']);
+  assert.equal(popup.popupCalls.length,0);
+  assert.ok(popup.messages.some(item => item.message.state === 'navigation'));
+
+  const anchorCase = runAdShellScript(script);
+  const anchorCapture = anchorCase.listeners.find(listener => listener.name === 'click' && listener.capture).callback;
+  const anchorBubble = anchorCase.listeners.find(listener => listener.name === 'click' && !listener.capture).callback;
+  const anchor = {
+    href:'https://advertiser.example/catalog',
+    getAttribute(name) { return name === 'href' ? this.href : null; }
+  };
+  let prevented = false;
+  anchorCapture({isTrusted:true});
+  anchorBubble({
+    isTrusted:true,
+    target:{nodeType:1,closest(selector) { return selector === 'a[href]' ? anchor : null; }},
+    preventDefault() { prevented = true; }
+  });
+  assert.equal(prevented,true);
+  assert.deepEqual(anchorCase.assignments,['https://advertiser.example/catalog']);
 });
 
 test('Wrangler enables only the guarded ad-frame embedding path', async () => {

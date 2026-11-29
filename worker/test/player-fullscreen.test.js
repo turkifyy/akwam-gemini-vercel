@@ -674,10 +674,13 @@ test('fullscreen ad pauses at the exact position and resumes after forty-five se
   assert.equal(adFrame.attributes.loading, 'eager');
   assert.equal(adFrame.attributes.sandbox, 'allow-scripts allow-same-origin allow-forms');
   assert.equal(frameShell.className, 'akwam-ad-frame-shell');
-  assert.equal(frameShell.children.length, 3);
+  assert.equal(frameShell.children.length, 4);
   const adState = frameShell.children.find(element => element.className === 'akwam-ad-state');
   const adProgress = frameShell.children.find(element => element.className === 'akwam-ad-progress');
+  const adNavigation = frameShell.children.find(element => element.className === 'akwam-ad-navigation');
   const adProgressFill = adProgress.children[0];
+  assert.equal(adNavigation.hidden,true);
+  assert.deepEqual(adNavigation.children.map(button => button.textContent), ['العودة للإعلان','متابعة الفيديو']);
   assert.equal(adState.attributes.role, 'status');
   assert.equal(adState.attributes['aria-live'], 'polite');
   assert.equal(adState.hidden, false);
@@ -720,6 +723,55 @@ test('fullscreen ad pauses at the exact position and resumes after forty-five se
   assert.equal(page.video.currentTime, 600.375);
   assert.equal(page.video.paused, false);
   assert.equal(page.video.playCalls, 2);
+});
+
+test('the advertiser stays in the player until the viewer resumes playback', () => {
+  const page = runWatchPage(1);
+  clickCenterPlay(page);
+  const tick = () => tickAd(page);
+  for (let second = 0; second < 15; second++) tick();
+  page.video.currentTime = 599;
+  page.video.seeking = true;
+  dispatchVideoEvent(page,'seeking');
+  page.video.seeking = false;
+  dispatchVideoEvent(page,'seeked');
+  page.video.currentTime = 600;
+  dispatchVideoEvent(page,'timeupdate');
+
+  const overlay = getAdBreak(page);
+  const [frameShell,countdown] = overlay.children;
+  const frame = frameShell.children.find(element => element.tagName === 'iframe');
+  const state = frameShell.children.find(element => element.className === 'akwam-ad-state');
+  const progress = frameShell.children.find(element => element.className === 'akwam-ad-progress');
+  const navigation = frameShell.children.find(element => element.className === 'akwam-ad-navigation');
+  const [returnButton,continueButton] = navigation.children;
+  const message = data => page.windowListeners.get('message').at(-1)({
+    source:frame.contentWindow,
+    data:{source:'akwam-ad-frame',...data}
+  });
+
+  message({state:'ready'});
+  tick();
+  const progressBeforeBrowse = progress.attributes['aria-valuenow'];
+  message({state:'navigation'});
+  assert.equal(navigation.hidden,false);
+  assert.equal(state.hidden,true);
+  assert.match(countdown.textContent,/تتصفح موقع المعلن داخل مشغل الفيديو/);
+  tick();
+  assert.equal(progress.attributes['aria-valuenow'],progressBeforeBrowse);
+
+  returnButton.dispatch('click');
+  assert.equal(navigation.hidden,false);
+  message({state:'boot'});
+  message({state:'ready'});
+  assert.equal(navigation.hidden,true);
+  assert.equal(state.hidden,true);
+
+  message({state:'navigation'});
+  continueButton.dispatch('click');
+  assert.equal(getAdBreak(page),undefined);
+  assert.equal(frame.src,'about:blank');
+  assert.equal(page.video.paused,false);
 });
 
 test('the ad slot uses the worker endpoint and the Social Bar shell drives its state', () => {
