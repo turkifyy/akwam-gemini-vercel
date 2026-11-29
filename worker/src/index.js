@@ -19,6 +19,7 @@ const AD_FRAME_HOSTS = 'asiafilm.org';
 const AD_SOCIAL_BAR_URL = 'https://bancadeltempoidea.org/14/8a3f583cff4b21baa241982099a374f0';
 const AD_PROBE_USER_AGENT = 'Mozilla/5.0 (Linux; Android 13; SM-S901B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36';
 const AD_PROBE_TIMEOUT_MS = 1200;
+const AD_FRAME_READY_TIMEOUT_MS = 15000;
 let episodeUpdatesCache = null;
 
 export default {
@@ -346,7 +347,7 @@ function socialBarShellHtml(directUrl='') {
     'var direct=document.getElementById("akwam-direct-link");if(direct){direct.addEventListener("load",function(){finish("ready")});window.addEventListener("load",function(){finish("ready")},{once:true})}' +
     'post("boot");' +
     'try{new MutationObserver(check).observe(document.body,{childList:true,subtree:true})}catch(_){}' +
-    'timer=setTimeout(function(){if(!ready)finish("empty")},6000);' +
+    'timer=setTimeout(function(){if(!ready)finish("empty")},' + AD_FRAME_READY_TIMEOUT_MS + ');' +
     'poll=setInterval(check,1000);' +
     'var script=document.createElement("script");script.async=true;script.setAttribute("data-cfasync","false");' +
     'script.src="' + AD_SOCIAL_BAR_URL + '";' +
