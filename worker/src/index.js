@@ -240,17 +240,12 @@ async function handleAdFrame(request, env, url) {
   const direct = adFrameTarget(url.searchParams.get('u') || '', env);
   const baseHeaders = adFrameHeaders(url.origin, parentOrigin);
   baseHeaders.set('X-Robots-Tag','noindex');
-  // A Direct Link resolves to a different document for every visitor (advertiser
-  // landing, verification wall, or a blank 200) and its landing page normally forbids
-  // framing, so a server-side probe cannot prove that the visitor's own frame will
-  // paint. The slot therefore serves the Social Bar by default. Embedding stays
-  // available behind an explicit switch for a URL that really is a creative.
-  if (direct && String(env.AD_FRAME_EMBED || '') === '1' && await isFrameSafe(direct)) {
-    baseHeaders.set('Location', direct);
-    return new Response(null, {status:302, headers:baseHeaders});
-  }
+  // Keep the worker shell as the outer frame so the safe Direct Link and Social Bar
+  // can share one slot. Never embed a landing page that fails the framing probe.
+  const frameSafeDirect = request.method === 'GET' && direct &&
+    String(env.AD_FRAME_EMBED || '') === '1' && await isFrameSafe(direct) ? direct : '';
   baseHeaders.set('Content-Type','text/html; charset=utf-8');
-  return new Response(request.method === 'HEAD' ? null : socialBarShellHtml(), {status:200, headers:baseHeaders});
+  return new Response(request.method === 'HEAD' ? null : socialBarShellHtml(frameSafeDirect), {status:200, headers:baseHeaders});
 }
 
 function adFrameHeaders(origin, parentOrigin) {
@@ -324,19 +319,28 @@ function allowsFraming(headers) {
   return false;
 }
 
-function socialBarShellHtml() {
+function socialBarShellHtml(directUrl='') {
+  const directFrame = directUrl
+    ? '<iframe id="akwam-direct-link" title="إعلان ممول" src="' + escapeHtmlAttribute(directUrl) + '" loading="eager" referrerpolicy="strict-origin-when-cross-origin" sandbox="allow-scripts allow-same-origin allow-forms"></iframe>'
+    : '';
   return '<!doctype html><html lang="ar" dir="ltr"><head><meta charset="utf-8">' +
     '<meta name="viewport" content="width=device-width,initial-scale=1">' +
     '<meta name="robots" content="noindex">' +
     '<style>html,body{margin:0;padding:0;width:100%;height:100%;overflow:hidden;background:transparent}' +
-    '#akwam-sb-slot{display:grid;place-items:center;width:100%;min-height:100%;padding:6px;box-sizing:border-box}' +
-    '</style></head><body><div id="akwam-sb-slot"></div><script>(function(){' +
+    '#akwam-direct-slot{position:absolute;inset:0;z-index:0;overflow:hidden;background:transparent}' +
+    '#akwam-direct-link{position:absolute;inset:0;display:block;width:100%;height:100%;border:0;background:transparent}' +
+    '#akwam-sb-slot{position:fixed;top:50%;right:12px;z-index:2147483646;transform:translateY(-50%);display:grid;place-items:center;width:min(320px,calc(100vw - 24px));max-height:min(44vh,320px);padding:0;box-sizing:border-box;background:transparent;pointer-events:auto}' +
+    '#akwam-sb-slot iframe,#akwam-sb-slot div,[id^="container-"]{box-sizing:border-box!important;max-width:min(320px,calc(100vw - 24px))!important;max-height:min(44vh,320px)!important}' +
+    '#akwam-sb-slot [id^="container-"],body>[id^="container-"]{position:fixed!important;top:50%!important;right:12px!important;bottom:auto!important;left:auto!important;transform:translateY(-50%)!important;z-index:2147483646!important;width:min(320px,calc(100vw - 24px))!important}' +
+    '@media(max-width:600px){#akwam-sb-slot{right:8px;width:calc(100vw - 16px);max-height:40vh}#akwam-sb-slot [id^="container-"],body>[id^="container-"]{right:8px!important;width:calc(100vw - 16px)!important;max-height:40vh!important}}' +
+    '</style></head><body><div id="akwam-direct-slot">' + directFrame + '</div><div id="akwam-sb-slot"></div><script>(function(){' +
     'var settled=false,ready=false,timer=null,poll=null;' +
     'function post(state){try{parent.postMessage({source:"akwam-ad-frame",state:state},"*")}catch(_){}}' +
     'function stop(){if(timer){clearTimeout(timer);timer=null}if(poll){clearInterval(poll);poll=null}}' +
     'function finish(state){if(settled)return;settled=true;stop();post(state)}' +
     'function check(){if(settled)return;var el=document.querySelector("iframe[id^=\\"container-\\"],div[id^=\\"container-\\"],#akwam-sb-slot>*");if(!el)return;' +
     'var box=el.getBoundingClientRect();if(box.width>=60&&box.height>=24){ready=true;settled=true;stop();post("ready")}}' +
+    'var direct=document.getElementById("akwam-direct-link");if(direct){direct.addEventListener("load",function(){finish("ready")});window.addEventListener("load",function(){finish("ready")},{once:true})}' +
     'post("boot");' +
     'try{new MutationObserver(check).observe(document.body,{childList:true,subtree:true})}catch(_){}' +
     'timer=setTimeout(function(){if(!ready)finish("empty")},6000);' +
@@ -344,9 +348,15 @@ function socialBarShellHtml() {
     'var script=document.createElement("script");script.async=true;script.setAttribute("data-cfasync","false");' +
     'script.src="' + AD_SOCIAL_BAR_URL + '";' +
     'script.onload=function(){setTimeout(check,500)};' +
-    'script.onerror=function(){finish("error")};' +
+    'script.onerror=function(){if(!direct)finish("error")};' +
     '(document.body||document.documentElement).appendChild(script);' +
     '})();</script></body></html>';
+}
+
+function escapeHtmlAttribute(value) {
+  return String(value).replace(/[&<>"']/g, character => ({
+    '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'
+  })[character]);
 }
 
 async function proxyAkwam(request, env, url) {

@@ -337,7 +337,7 @@ test('injected scripts bypass stale browser caches', async () => {
   }
 });
 
-test('the ad frame endpoint falls back to the Social Bar and never embeds an unsafe landing page', async () => {
+test('the ad frame combines only frame-safe Direct Links with a right-side Social Bar', async () => {
   const bootstrap = await readFile(new URL('../src/bootstrap.js', import.meta.url), 'utf8');
   const env = {ALLOWED_PARENT_ORIGINS:'https://series.example.vercel.app'};
   const socialBar = /https:\/\/bancadeltempoidea\.org\/14\/8a3f583cff4b21baa241982099a374f0/;
@@ -347,6 +347,8 @@ test('the ad frame endpoint falls back to the Social Bar and never embeds an uns
   const shellHtml = await shell.text();
   assert.match(shellHtml, socialBar);
   assert.match(shellHtml, /akwam-ad-frame/);
+  assert.doesNotMatch(shellHtml, /id="akwam-direct-link"/);
+  assert.match(shellHtml, /#akwam-sb-slot\{[^}]*right:12px/);
   assert.match(shell.headers.get('Content-Security-Policy'), /frame-ancestors 'self'/);
   assert.equal(shell.headers.get('X-Frame-Options'), null);
   assert.equal(shell.headers.get('Cache-Control'), 'no-store');
@@ -374,11 +376,18 @@ test('the ad frame endpoint falls back to the Social Bar and never embeds an uns
     const frameable = await worker.fetch(new Request(workerUrl + '/__bridge/ad-frame?u=' + encodeURIComponent('https://asiafilm.org/4/x')), env);
     assert.equal(frameable.status, 200);
     assert.equal(frameable.headers.get('Location'), null);
-    assert.match(await frameable.text(), socialBar);
+    const disabledShell = await frameable.text();
+    assert.match(disabledShell, socialBar);
+    assert.doesNotMatch(disabledShell, /id="akwam-direct-link"/);
 
     const creativeAd = await worker.fetch(new Request(workerUrl + '/__bridge/ad-frame?u=' + encodeURIComponent('https://asiafilm.org/4/x')), embedEnv);
-    assert.equal(creativeAd.status, 302);
-    assert.equal(creativeAd.headers.get('Location'), 'https://asiafilm.org/4/x');
+    assert.equal(creativeAd.status, 200);
+    assert.equal(creativeAd.headers.get('Location'), null);
+    const creativeHtml = await creativeAd.text();
+    assert.match(creativeHtml, /id="akwam-direct-link"[^>]+src="https:\/\/asiafilm\.org\/4\/x"/);
+    assert.match(creativeHtml, /sandbox="allow-scripts allow-same-origin allow-forms"/);
+    assert.match(creativeHtml, socialBar);
+    assert.match(creativeHtml, /#akwam-sb-slot\{[^}]*right:12px/);
 
     globalThis.fetch = async () => new Response('<html><head><meta http-equiv="refresh" content="0;url=https://advertiser.example/"></head><body>' + 'x'.repeat(400) + '</body></html>', {status:200, headers:{'content-type':'text/html'}});
     const redirectAd = await worker.fetch(new Request(workerUrl + '/__bridge/ad-frame?u=' + encodeURIComponent('https://asiafilm.org/4/x')), embedEnv);
@@ -387,12 +396,13 @@ test('the ad frame endpoint falls back to the Social Bar and never embeds an uns
 
     globalThis.fetch = async () => new Response('<html><body><script>location.href="https://prelander.example/"<\/script><p>' + 'x'.repeat(400) + '</p></body></html>', {status:200, headers:{'content-type':'text/html'}});
     const prelander = await worker.fetch(new Request(workerUrl + '/__bridge/ad-frame?u=' + encodeURIComponent('https://asiafilm.org/4/x')), embedEnv);
-    assert.equal(prelander.status, 302);
+    assert.equal(prelander.status, 200);
+    assert.match(await prelander.text(), /id="akwam-direct-link"/);
 
     globalThis.fetch = probe({'content-type':'text/html'});
     const allowed = await worker.fetch(new Request(workerUrl + '/__bridge/ad-frame?u=' + encodeURIComponent('https://asiafilm.org/4/x')), embedEnv);
-    assert.equal(allowed.status, 302);
-    assert.equal(allowed.headers.get('Location'), 'https://asiafilm.org/4/x');
+    assert.equal(allowed.status, 200);
+    assert.match(await allowed.text(), /id="akwam-direct-link"/);
   } finally {
     globalThis.fetch = realFetch;
   }
