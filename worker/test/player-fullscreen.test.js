@@ -274,16 +274,26 @@ function runWatchPage(episode, sessionStorage = createStorage(), options = {}) {
       listeners.set(name, callbacks);
     }
   };
+  const pageOrigin = options.pageOrigin || 'https://worker.example';
+  const workerOrigin = options.workerOrigin || 'https://worker.example';
+  const parentOrigin = options.parentOrigin ?? 'https://parent.example';
   const pathname = options.pathname || `/site/en/watch/181288/${episodeId}/show/episode-${episode}`;
   const location = {
-    href:`https://worker.example${pathname}`,
-    origin:'https://worker.example',
+    href:`${pageOrigin}${pathname}`,
+    origin:pageOrigin,
     pathname,
     assign(url) { navigation.push(url); }
   };
   const navigation = [];
   const window = {
-    __AKWAM_BRIDGE__:{lang:'en',parentOrigin:'https://parent.example',upstreamHost:'akwam.ss'},
+    __AKWAM_BRIDGE__:{
+      lang:options.lang || 'en',
+      parentOrigin,
+      adFrameParentOrigin:options.adFrameParentOrigin ?? parentOrigin,
+      workerOrigin,
+      upstreamHost:'akwam.ss',
+      seoMode:options.seoMode === true
+    },
     navigator:options.navigator || {
       userAgent:options.mobile === false ? 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' : 'Mozilla/5.0 (iPhone)',
       userAgentData:{mobile:options.mobile !== false}
@@ -670,6 +680,28 @@ test('the ad slot uses the worker endpoint and the Social Bar shell drives its s
 
   message({source:{}, data:{source:'akwam-ad-frame', state:'empty'}});
   assert.ok(getAdBreak(page));
+});
+
+test('SEO-hosted watch pages load the ad shell from the Worker origin', () => {
+  const pageOrigin = 'https://series.example.vercel.app';
+  const workerOrigin = 'https://bridge.example.workers.dev';
+  const page = runWatchPage(1, undefined, {
+    pageOrigin,
+    workerOrigin,
+    parentOrigin:'',
+    adFrameParentOrigin:pageOrigin,
+    lang:'ar',
+    seoMode:true,
+    pathname:'/catalog/ar/watch/181288/102322/show/episode-1'
+  });
+  clickCenterPlay(page);
+
+  const overlay = getAdBreak(page);
+  const adFrame = overlay.children[0].children.find(element => element.tagName === 'iframe');
+  const url = new URL(adFrame.src);
+  assert.equal(url.origin, workerOrigin);
+  assert.equal(url.pathname, '/__bridge/ad-frame');
+  assert.equal(url.searchParams.get('p'), pageOrigin);
 });
 
 test('an empty fallback closes the break silently instead of showing an error page', () => {

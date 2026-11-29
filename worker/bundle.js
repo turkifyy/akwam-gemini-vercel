@@ -21,6 +21,8 @@ const bootstrapScript = String.raw`(() => {
     /iPhone|iPod|Android.*Mobile|Windows Phone|IEMobile|BlackBerry|BB10/i.test(window.navigator?.userAgent || '');
   const lang = String(config.lang || 'ar');
   const parentOrigin = String(config.parentOrigin || '');
+  const adFrameParentOrigin = String(config.adFrameParentOrigin || parentOrigin || '');
+  const workerOrigin = String(config.workerOrigin || location.origin);
   const upstreamHost = String(config.upstreamHost || 'akwam.ss');
   const seoMode = config.seoMode === true;
   const routePath = (seoMode ? '/catalog/' : '/site/') + lang;
@@ -668,9 +670,9 @@ const bootstrapScript = String.raw`(() => {
       // frame-safe Direct Link inside it with the Social Bar layered above it.
       function adFrameUrl() {
         try {
-          const url = new URL('/__bridge/ad-frame', location.origin);
+          const url = new URL('/__bridge/ad-frame', workerOrigin);
           url.searchParams.set('u', directAdUrl);
-          if (parentOrigin) url.searchParams.set('p', parentOrigin);
+          if (adFrameParentOrigin) url.searchParams.set('p', adFrameParentOrigin);
           return url.href;
         } catch (_) {
           return '';
@@ -2233,7 +2235,7 @@ async function proxyAkwam(request, env, url) {
   if (contentType.includes('text/html')) {
     outHeaders.set('Content-Security-Policy', "frame-ancestors 'self'" + (parentOrigin ? ' ' + parentOrigin : ''));
     const bridgeParent = seoMode ? '' : parentOrigin;
-    const inlineConfig = '<script>window.__AKWAM_BRIDGE__=' + JSON.stringify({lang,parentOrigin:bridgeParent,upstreamHost,seoMode}) + ';</script>' +
+    const inlineConfig = '<script>window.__AKWAM_BRIDGE__=' + JSON.stringify({lang,parentOrigin:bridgeParent,adFrameParentOrigin:parentOrigin,workerOrigin,upstreamHost,seoMode}) + ';</script>' +
       '<script src="' + workerOrigin + '/__bridge/bootstrap.js"></script>';
     const rewriter = new HTMLRewriter()
       .on('script[src]', {element(element) {
