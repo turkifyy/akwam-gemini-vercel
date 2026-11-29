@@ -2,20 +2,17 @@ export const bootstrapScript = String.raw`(() => {
   'use strict';
   /*
    * AD SLOT README
-   * The ad slot loads /__bridge/ad-frame on the worker origin, never the advertiser URL directly.
-   * Worker policy: probe the Direct Link server-side (redirects included, X-Frame-Options and
-   * frame-ancestors honored) and redirect the frame to it only when it can really be framed.
-   * Otherwise the same endpoint serves the Adsterra Social Bar shell, so the user never sees the
-   * browser's "refused to connect" screen and the break still earns an impression.
-   * Popups and top navigation stay disallowed: the slot iframe has allow-scripts, allow-same-origin
-   * and allow-forms only, and all ad interaction stays in-frame.
-   * The shell runs on our own origin because the Social Bar script needs real storage; it reports
-   * back over postMessage (boot/ready/empty/error) and stays isolated from the player DOM by policy
-   * inside the shell itself. Ad scripts embedded directly in a page already have that access.
-   * State table: loading -> spinner; loaded -> direct creative; socialbar-active -> fallback;
-   * failed/empty -> break closes silently and playback resumes (no error text, no lost visit).
-   * Test: open a watch page, open DevTools, and check the Network panel: /__bridge/ad-frame first,
-   * then either the ad request or https://bancadeltempoidea.org, never a blocked frame.
+   * The ad slot loads a worker-origin shell, never the advertiser URL directly. If the
+   * server-side probe allows framing, the shell fills the slot with the Direct Link and
+   * layers the Adsterra Social Bar on the right. A rejected Direct Link is omitted; its
+   * X-Frame-Options/frame-ancestors restrictions are never removed.
+   * Popups and top navigation stay disallowed. The shell runs on our own origin because
+   * the Social Bar script needs real storage, and it reports boot/ready/empty/error via
+   * postMessage while remaining isolated from the player DOM.
+   * State table: loading -> spinner; loaded -> safe Direct Link and/or Social Bar;
+   * failed/empty -> break closes silently and playback resumes.
+   * Test: open a watch page, open DevTools, and check the Network panel for the outer shell,
+   * the frame-safe Direct Link, and https://bancadeltempoidea.org.
    * Test: confirm postMessage states drive data-state and that an empty shell resumes the video.
    * Test: verify no popup/new tab appears and the player keeps its original layout.
    */
@@ -409,15 +406,17 @@ export const bootstrapScript = String.raw`(() => {
       '.akwam-ad-supported:not(.akwam-immersive-player){position:relative!important}' +
       '.akwam-ad-break{position:absolute!important;inset:0!important;z-index:2147483646!important;display:grid!important;place-items:center!important;overflow:hidden!important;background:radial-gradient(circle at 50% 35%,#1b2740,#07090f 68%)!important}' +
       '.akwam-ad-break-immersive{position:fixed!important;inset:0!important;z-index:2147483647!important}' +
-      '.akwam-ad-frame-shell{position:absolute!important;inset:10px!important;overflow:hidden!important;border:0!important;border-radius:0!important;background:transparent!important;box-shadow:0 18px 64px #000b!important}' +
+      '.akwam-ad-frame-shell{position:absolute!important;inset:0!important;overflow:hidden!important;border:0!important;border-radius:0!important;background:transparent!important;box-shadow:none!important}' +
       '.akwam-ad-frame{display:block!important;width:100%!important;height:100%!important;border:0!important;background:transparent!important}' +
       '.akwam-ad-state{position:absolute!important;inset:0!important;z-index:3!important;display:grid!important;place-content:center!important;gap:12px!important;padding:24px!important;color:#fff!important;background:#07090fe8!important;text-align:center!important;font:500 14px/1.5 system-ui,sans-serif!important}' +
       '.akwam-ad-state[hidden]{display:none!important}' +
-      '.akwam-ad-state[data-state="loaded"],.akwam-ad-state[data-state="socialbar-active"]{pointer-events:none!important}' +
+      '.akwam-ad-state[data-state="loaded"]{pointer-events:none!important}' +
       '.akwam-ad-spinner{width:28px!important;height:28px!important;margin:auto!important;border:3px solid #ffffff55!important;border-top-color:#d5f287!important;border-radius:50%!important;animation:akwam-ad-spin .8s linear infinite!important}' +
       '@keyframes akwam-ad-spin{to{transform:rotate(360deg)}}' +
       '.akwam-ad-countdown{position:absolute!important;top:14px!important;left:14px!important;z-index:4!important;padding:8px 12px!important;border:1px solid #ffffff30!important;border-radius:8px!important;color:#fff!important;background:#000b!important;font:600 14px/1.4 system-ui,sans-serif!important;pointer-events:none!important}' +
-      '@media(max-width:600px){.akwam-ad-frame-shell{inset:8px!important;border-radius:8px!important}.akwam-ad-countdown{top:12px!important;left:12px!important;padding:6px 9px!important;font-size:12px!important}}';
+      '.akwam-ad-progress{position:absolute!important;left:0!important;right:0!important;bottom:0!important;z-index:5!important;height:9px!important;overflow:hidden!important;background:#ffffffaa!important;box-shadow:0 0 14px #000b!important;pointer-events:none!important}' +
+      '.akwam-ad-progress-fill{display:block!important;width:0;height:100%!important;background:linear-gradient(90deg,#ffbd00,#fff06a)!important;box-shadow:0 0 12px #ffcf33cc!important;transition:width 1s linear!important}' +
+      '@media(max-width:600px){.akwam-ad-countdown{top:12px!important;left:12px!important;padding:6px 9px!important;font-size:12px!important}.akwam-ad-progress{height:8px!important}}';
     (document.head || document.documentElement).appendChild(immersiveStyle);
 
     function setImmersive(player, active) {
@@ -609,6 +608,17 @@ export const bootstrapScript = String.raw`(() => {
       const adStateMessage = document.createElement('span');
       adState.append(adSpinner,adStateMessage);
       adFrameShell.appendChild(adState);
+      const adProgress = document.createElement('div');
+      adProgress.className = 'akwam-ad-progress';
+      adProgress.setAttribute('role','progressbar');
+      adProgress.setAttribute('aria-label','تقدم الإعلان');
+      adProgress.setAttribute('aria-valuemin','0');
+      adProgress.setAttribute('aria-valuemax','100');
+      adProgress.setAttribute('aria-valuenow','0');
+      const adProgressFill = document.createElement('span');
+      adProgressFill.className = 'akwam-ad-progress-fill';
+      adProgress.appendChild(adProgressFill);
+      adFrameShell.appendChild(adProgress);
 
       const countdownLabel = document.createElement('div');
       countdownLabel.className = 'akwam-ad-countdown';
@@ -618,6 +628,7 @@ export const bootstrapScript = String.raw`(() => {
 
       let nextAdBreakAt = adBreakIntervalSeconds;
       let secondsRemaining = 0;
+      let adDurationSeconds = 0;
       let savedPosition = 0;
       let playbackPosition = Number.isFinite(video.currentTime) ? video.currentTime : 0;
       let shouldResume = false;
@@ -628,7 +639,6 @@ export const bootstrapScript = String.raw`(() => {
       let adStateName = 'loading';
       let adWatchdogTimer = null;
       let adSettled = false;
-      let shellSeen = false;
 
       const directAdUrl = 'https://asiafilm.org/4/397db7f27bcb1e058e7ac9ba2a034a28';
 
@@ -640,7 +650,7 @@ export const bootstrapScript = String.raw`(() => {
       function setAdState(name,message) {
         adStateName = name;
         adState.setAttribute('data-state',name);
-        adState.hidden = name === 'loaded' || (name === 'socialbar-active' && !message);
+        adState.hidden = name === 'loaded';
         adStateMessage.textContent = message;
       }
 
@@ -654,10 +664,8 @@ export const bootstrapScript = String.raw`(() => {
         return frame;
       }
 
-      // The slot is served by the worker, which answers with the Adsterra Social Bar
-      // shell: the Direct Link is a redirect link whose landing page forbids framing, so
-      // embedding it would paint the browser's blocked-page screen ("refused to connect").
-      // With AD_FRAME_EMBED=1 the worker may redirect to a probed, frame-safe creative.
+      // The worker keeps this outer frame on its own origin, then places only a
+      // frame-safe Direct Link inside it with the Social Bar layered above it.
       function adFrameUrl() {
         try {
           const url = new URL('/__bridge/ad-frame', location.origin);
@@ -673,25 +681,19 @@ export const bootstrapScript = String.raw`(() => {
         if (adSettled) return;
         adSettled = true;
         clearAdTimers();
-        if (outcome === 'ready' || outcome === 'loaded') setAdState(outcome === 'ready' ? 'socialbar-active' : 'loaded','');
+        if (outcome === 'ready' || outcome === 'loaded') setAdState('loaded','');
         else closeAdBreak();
       }
 
       function startAd() {
         clearAdTimers();
         adSettled = false;
-        shellSeen = false;
         if (adFrame) adFrame.remove();
         adFrame = makeAdFrame('allow-scripts allow-same-origin allow-forms');
         const frame = adFrame;
         setAdState('loading','جارٍ تحميل الإعلان…');
         window.removeEventListener?.('message',handleAdMessage);
         window.addEventListener('message',handleAdMessage);
-        frame.addEventListener('load',() => {
-          if (adFrame !== frame || shellSeen) return;
-          // A direct creative is already frame-safe: the worker only redirects after that check.
-          settleAd('loaded');
-        });
         frame.addEventListener('error',() => {
           if (adFrame === frame) settleAd('failed');
         });
@@ -712,10 +714,9 @@ export const bootstrapScript = String.raw`(() => {
         if (!adFrame || event.source !== adFrame.contentWindow) return;
         const data = event.data;
         if (!data || data.source !== 'akwam-ad-frame') return;
-        shellSeen = true;
         if (data.state === 'ready') settleAd('ready');
         else if (data.state === 'empty' || data.state === 'error') settleAd('failed');
-        else if (data.state === 'boot') setAdState('socialbar-active','جارٍ تحميل الإعلان البديل…');
+        else if (data.state === 'boot') setAdState('loading','جارٍ تحميل الإعلان…');
       }
 
       function resetPlaybackPosition() {
@@ -738,7 +739,13 @@ export const bootstrapScript = String.raw`(() => {
       }
 
       function updateCountdown() {
-        countdownLabel.textContent = 'إعلان — سيستأنف الفيديو خلال ' + secondsRemaining + ' ثوانٍ';
+        const progress = adDurationSeconds > 0
+          ? Math.max(0,Math.min(1,(adDurationSeconds - secondsRemaining) / adDurationSeconds))
+          : 0;
+        adProgressFill.style.width = (progress * 100).toFixed(1) + '%';
+        adProgress.setAttribute('aria-valuenow',String(Math.round(progress * 100)));
+        adProgress.setAttribute('aria-valuetext','تبقى ' + Math.max(0,secondsRemaining) + ' ثانية');
+        countdownLabel.textContent = 'إعلان ممول — سيستأنف الفيديو خلال ' + secondsRemaining + ' ثوانٍ';
       }
 
       function resumePlayback() {
@@ -774,7 +781,8 @@ export const bootstrapScript = String.raw`(() => {
         savedPosition = Number.isFinite(video.currentTime) ? video.currentTime : 0;
         shouldResume = video.paused === false && !video.ended;
         if (shouldResume) video.pause();
-        secondsRemaining = durationSeconds;
+        adDurationSeconds = Math.max(0,Math.floor(Number(durationSeconds) || 0));
+        secondsRemaining = adDurationSeconds;
         updateCountdown();
         if (mountInPlayer || document.fullscreenElement === player) {
           player.appendChild(overlay);
@@ -873,9 +881,9 @@ export const bootstrapScript = String.raw`(() => {
       let tickHandle = null;
       function tick() {
         if (adActive) {
-          secondsRemaining -= 1;
-          if (secondsRemaining <= 0) closeAdBreak();
-          else updateCountdown();
+          secondsRemaining = Math.max(0,secondsRemaining - 1);
+          updateCountdown();
+          if (secondsRemaining === 0) closeAdBreak();
           return;
         }
         updatePlaybackProgress();
