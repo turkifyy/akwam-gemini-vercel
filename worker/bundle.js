@@ -292,7 +292,6 @@ const bootstrapScript = String.raw`(() => {
       event.stopImmediatePropagation();
     }, true);
     let nextEpisodeUrl = '';
-    let nextEpisodeResolved = false;
     const screenOrientation = (() => {
       try { return typeof screen !== 'undefined' && screen && screen.orientation ? screen.orientation : null; }
       catch (_) { return null; }
@@ -342,24 +341,44 @@ const bootstrapScript = String.raw`(() => {
       try { screenOrientation?.addEventListener?.('change', reassertPlatformPortrait); } catch (_) {}
     }
 
-    function resolveNextEpisode() {
-      if (nextEpisodeResolved) return nextEpisodeUrl;
-      if (document.readyState === 'loading') return '';
+    let episodeNeighbors = null;
 
-      nextEpisodeResolved = true;
-      const link = [...document.querySelectorAll('a[href*="/watch/"]')].find(anchor => {
+    // Resolve the previous/next episode links once the watch page has rendered them.
+    // Both the automatic end-of-episode advance and the manual transport buttons read
+    // from here so they can never disagree about which episode comes next.
+    function resolveEpisodeNeighbors() {
+      if (episodeNeighbors && (episodeNeighbors.prev || episodeNeighbors.next)) return episodeNeighbors;
+      if (document.readyState === 'loading') return {prev:'',next:''};
+
+      const neighbors = {prev:'',next:''};
+      for (const anchor of document.querySelectorAll('a[href*="/watch/"]')) {
         const label = String(anchor.innerText || '') + ' ' + String(anchor.getAttribute('aria-label') || '');
-        return anchor.classList?.contains('justify-content-md-end') || /\bnext\b|التالي|التالية/i.test(label);
-      });
-      if (!link) return '';
+        const classList = anchor.classList;
+        let direction = '';
+        if (classList?.contains?.('justify-content-md-start') || /\bprev(?:ious)?\b|السابق|السابقة/i.test(label)) direction = 'prev';
+        else if (classList?.contains?.('justify-content-md-end') || /\bnext\b|التالي|التالية/i.test(label)) direction = 'next';
+        if (!direction || neighbors[direction]) continue;
+        try {
+          const url = new URL(anchor.href, location.href);
+          if (url.origin === location.origin && url.pathname.startsWith(routePath + '/watch/')) {
+            neighbors[direction] = url.href;
+          }
+        } catch (_) {}
+      }
+      episodeNeighbors = neighbors;
+      return neighbors;
+    }
 
-      try {
-        const url = new URL(link.href, location.href);
-        if (url.origin === location.origin && url.pathname.startsWith(routePath + '/watch/')) {
-          nextEpisodeUrl = url.href;
-        }
-      } catch (_) {}
+    function resolveNextEpisode() {
+      if (nextEpisodeUrl) return nextEpisodeUrl;
+      if (document.readyState === 'loading') return '';
+      nextEpisodeUrl = resolveEpisodeNeighbors().next;
       return nextEpisodeUrl;
+    }
+
+    function resolvePreviousEpisode() {
+      if (document.readyState === 'loading') return '';
+      return resolveEpisodeNeighbors().prev;
     }
 
     function markSeekGrace(video) {
@@ -1030,6 +1049,15 @@ const bootstrapScript = String.raw`(() => {
           '.akwam-custom-player .akwam-player-button:hover{background:#ffffff22;transform:scale(1.06)}' +
           '.akwam-custom-player .akwam-player-button:focus-visible{outline:2px solid #d5f287;outline-offset:3px}' +
           '.akwam-custom-player .akwam-player-button svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}' +
+          '.akwam-custom-player .akwam-player-button[disabled]{opacity:.32!important;cursor:default;pointer-events:none}' +
+          '.akwam-custom-player .akwam-player-button:active{transform:scale(.94)}' +
+          '.akwam-custom-player .akwam-player-skip{width:auto!important;min-width:46px!important;gap:2px;padding:0 7px!important;border-radius:10px!important;grid-auto-flow:column;grid-auto-columns:auto;justify-content:center}' +
+          '.akwam-custom-player .akwam-player-skip svg{width:17px;height:17px}' +
+          '.akwam-custom-player .akwam-skip-amount{font-size:10px;font-weight:700;letter-spacing:.2px}' +
+          '.akwam-player-flash{position:absolute;top:50%;z-index:5;display:grid;place-items:center;width:88px;height:88px;border-radius:50%;background:#080c08c9;border:1px solid #ffffff2b;box-shadow:0 10px 30px #0007;color:#fff;pointer-events:none;opacity:0;transform:translate(-50%,-50%) scale(.85);transition:opacity .16s ease,transform .16s ease;backdrop-filter:blur(4px)}' +
+          '.akwam-player-flash.is-visible{opacity:1;transform:translate(-50%,-50%) scale(1)}' +
+          '.akwam-player-flash svg{width:30px;height:30px;margin-top:12px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}' +
+          '.akwam-player-flash span{font-size:10px;font-weight:600;margin-bottom:12px;white-space:nowrap}' +
           '.akwam-custom-player .akwam-player-center-button{width:76px!important;height:76px!important;background:#d5f287;color:#11150f;box-shadow:0 8px 32px #0008}' +
           '.akwam-custom-player .akwam-player-center-button:hover{background:#e3ffa0}' +
           '.akwam-custom-player .akwam-player-center-button svg{width:32px;height:32px}' +
@@ -1049,7 +1077,7 @@ const bootstrapScript = String.raw`(() => {
           '.akwam-player-setting{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:6px 0;color:#fff;font-size:13px}' +
           '.akwam-player-setting select{max-width:132px;padding:7px 9px;border:1px solid #ffffff24;border-radius:7px;background:#22271f;color:#fff;font:inherit;direction:ltr}' +
           '.akwam-custom-player.akwam-controls-hidden .akwam-player-controls,.akwam-custom-player.akwam-controls-hidden .akwam-player-title{opacity:0;pointer-events:none}' +
-          '@media(max-width:600px){.akwam-player-controls{gap:6px;padding:24px 10px calc(8px + env(safe-area-inset-bottom))}.akwam-player-row{gap:4px;min-height:38px}.akwam-custom-player .akwam-player-button{width:36px!important;height:36px!important}.akwam-custom-player .akwam-player-button svg{width:19px;height:19px}.akwam-player-time{min-width:82px;font-size:11px}.akwam-custom-player .akwam-player-volume .akwam-player-volume-range{display:none!important}.akwam-custom-player .akwam-player-center-button{width:64px!important;height:64px!important}.akwam-custom-player .akwam-player-center-button svg{width:28px;height:28px}.akwam-player-settings{right:10px;bottom:76px}}' +
+          '@media(max-width:600px){.akwam-player-controls{gap:6px;padding:24px 10px calc(8px + env(safe-area-inset-bottom))}.akwam-player-row{gap:2px;min-height:36px}.akwam-custom-player .akwam-player-button{width:34px!important;height:34px!important}.akwam-custom-player .akwam-player-button svg{width:19px;height:19px}.akwam-custom-player .akwam-player-skip{min-width:38px!important;padding:0 4px!important}.akwam-custom-player .akwam-player-skip svg{width:15px;height:15px}.akwam-custom-player .akwam-skip-amount{font-size:9px}.akwam-player-time{min-width:58px;font-size:10px}.akwam-custom-player .akwam-player-volume,.akwam-custom-player .akwam-player-pip{display:none!important}.akwam-custom-player .akwam-player-center-button{width:64px!important;height:64px!important}.akwam-custom-player .akwam-player-center-button svg{width:28px;height:28px}.akwam-player-flash{width:74px;height:74px}.akwam-player-flash svg{width:26px;height:26px;margin-top:10px}.akwam-player-flash span{margin-bottom:10px;font-size:8.5px}.akwam-player-settings{right:10px;bottom:76px}}' +
           '@media(prefers-reduced-motion:reduce){.akwam-player-button,.akwam-player-controls{transition:none}}';
         (document.head || document.documentElement).appendChild(customPlayerStyle);
       }
@@ -1078,6 +1106,22 @@ const bootstrapScript = String.raw`(() => {
         return button;
       }
 
+      // YouTube-style ten-second skip: two chevrons plus the amount so the jump is
+      // readable at a glance without relying on tooltips.
+      const back10Path = '<path d="M11 7 6.5 12 11 17"/><path d="M17 7l-4.5 5 4.5 5"/>';
+      const forward10Path = '<g transform="translate(24 0) scale(-1 1)"><path d="M11 7 6.5 12 11 17"/><path d="M17 7l-4.5 5 4.5 5"/></g>';
+      const previousEpisodePath = '<path d="M7 5v14"/><path d="M19 5 9.5 12 19 19Z" fill="currentColor" stroke="none"/>';
+      const nextEpisodePath = '<path d="M17 5v14"/><path d="M5 5l9.5 7L5 19Z" fill="currentColor" stroke="none"/>';
+      function makeSkipButton(name,label,path) {
+        const button = makeButton(name,label,path);
+        button.classList.add('akwam-player-skip');
+        const amount = document.createElement('span');
+        amount.className = 'akwam-skip-amount';
+        amount.textContent = '10';
+        button.appendChild(amount);
+        return button;
+      }
+
       const center = document.createElement('div');
       center.className = 'akwam-player-center';
       const centerButton = makeButton('center-button','تشغيل الفيديو',playPath);
@@ -1097,7 +1141,11 @@ const bootstrapScript = String.raw`(() => {
 
       const row = document.createElement('div');
       row.className = 'akwam-player-row';
+      const previousButton = makeButton('previous-episode','الحلقة السابقة',previousEpisodePath);
+      const back10Button = makeSkipButton('back-10','رجوع 10 ثوانٍ',back10Path);
       const playButton = makeButton('play','تشغيل',playPath);
+      const forward10Button = makeSkipButton('forward-10','تقديم 10 ثوانٍ',forward10Path);
+      const nextButton = makeButton('next-episode','الحلقة التالية',nextEpisodePath);
       const time = document.createElement('span');
       time.className = 'akwam-player-time';
       time.textContent = '00:00 / 00:00';
@@ -1119,7 +1167,7 @@ const bootstrapScript = String.raw`(() => {
       settingsButton.setAttribute('aria-expanded','false');
       const pipButton = makeButton('pip','نافذة عائمة','<rect x="3" y="5" width="18" height="14" rx="2"/><rect x="12" y="11" width="7" height="5" rx="1" fill="currentColor" stroke="none"/>');
       const fullscreenButton = makeButton('fullscreen','ملء الشاشة','<path d="M8 4H4v4m12-4h4v4M4 16v4h4m12-4v4h-4"/>');
-      row.append(playButton,time,volume,spacer,settingsButton,pipButton,fullscreenButton);
+      row.append(previousButton,back10Button,playButton,forward10Button,nextButton,time,volume,spacer,settingsButton,pipButton,fullscreenButton);
       controls.append(seek,row);
 
       const settings = document.createElement('div');
@@ -1232,6 +1280,60 @@ const bootstrapScript = String.raw`(() => {
         seek.style.setProperty('--akwam-progress',(fraction * 100) + '%');
         time.textContent = formatTime(video.currentTime) + ' / ' + formatTime(duration);
       }
+      const flash = document.createElement('div');
+      flash.className = 'akwam-player-flash';
+      flash.setAttribute('aria-hidden','true');
+      let flashTimer = 0;
+      function showSeekFlash(delta) {
+        flash.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true">' + (delta < 0 ? back10Path : forward10Path) + '</svg><span>' +
+          Math.abs(delta) + ' ثوانٍ' + (delta < 0 ? ' للخلف' : ' للأمام') + '</span>';
+        const narrow = Number(player.clientWidth) > 0 && Number(player.clientWidth) < 600;
+        flash.style.left = delta < 0 ? (narrow ? '18%' : '26%') : (narrow ? '82%' : '74%');
+        flash.className = 'akwam-player-flash';
+        void flash.offsetWidth;
+        flash.className = 'akwam-player-flash is-visible';
+        clearTimeout(flashTimer);
+        flashTimer = setTimeout(() => { flash.className = 'akwam-player-flash'; },650);
+      }
+      // A single seek path for the progress bar, the ten-second buttons, the keyboard
+      // and the double-tap gesture: every jump keeps the ad scheduler and the
+      // end-of-episode guard in sync by marking the seek grace period first.
+      function seekTo(position) {
+        const duration = Number(video.duration);
+        if (!Number.isFinite(duration) || duration <= 0) return false;
+        const target = Math.max(0,Math.min(duration,Number(position) || 0));
+        userProgressInteraction.add(video);
+        markSeekGrace(video);
+        lastPlaybackPositions.set(video,target);
+        video.currentTime = target;
+        updateProgress();
+        return true;
+      }
+      function seekBy(delta) {
+        if (!Number.isFinite(Number(video.duration)) || video.duration <= 0) return;
+        seekTo(Number(video.currentTime) + delta);
+        showSeekFlash(delta);
+      }
+      function updateEpisodeButtons() {
+        const neighbors = resolveEpisodeNeighbors();
+        for (const [button,url,label] of [
+          [previousButton,neighbors.prev,'الحلقة السابقة'],
+          [nextButton,neighbors.next,'الحلقة التالية']
+        ]) {
+          const available = Boolean(url);
+          button.disabled = !available;
+          button.setAttribute('aria-disabled',String(!available));
+          button.title = available ? label : label + ' غير متاحة';
+        }
+      }
+      function goToEpisode(direction) {
+        const url = direction === 'previous' ? resolvePreviousEpisode() : resolveNextEpisode();
+        if (!url) { updateEpisodeButtons(); return; }
+        if (adBreakStates.get(video)?.isActive()) return;
+        saveWatchProgress(video,true);
+        advancedVideos.add(video);
+        location.assign(url);
+      }
       function togglePlayback() {
         if (video.paused || video.ended) {
           const adBreak = adBreakStates.get(video);
@@ -1261,6 +1363,10 @@ const bootstrapScript = String.raw`(() => {
       });
       playButton.addEventListener('click',togglePlayback);
       centerButton.addEventListener('click',event => { event.stopPropagation(); togglePlayback(); });
+      previousButton.addEventListener('click',() => goToEpisode('previous'));
+      nextButton.addEventListener('click',() => goToEpisode('next'));
+      back10Button.addEventListener('click',() => seekBy(-10));
+      forward10Button.addEventListener('click',() => seekBy(10));
       muteButton.addEventListener('click',() => {
         if (video.muted || video.volume === 0) {
           video.muted = false;
@@ -1277,13 +1383,9 @@ const bootstrapScript = String.raw`(() => {
         if (value > 0) lastVolume = value;
       });
       seek.addEventListener('input',() => {
-        if (Number.isFinite(video.duration) && video.duration > 0) {
-          userProgressInteraction.add(video);
-          markSeekGrace(video);
-          lastPlaybackPositions.set(video,video.duration * Number(seek.value) / 1000);
-          video.currentTime = video.duration * Number(seek.value) / 1000;
-          updateProgress();
-        }
+        const duration = Number(video.duration);
+        if (!Number.isFinite(duration) || duration <= 0) return;
+        seekTo(duration * Number(seek.value) / 1000);
       });
       fullscreenButton.addEventListener('click',() => {
         togglePlayerFullscreen(player);
@@ -1295,17 +1397,54 @@ const bootstrapScript = String.raw`(() => {
           else await video.requestPictureInPicture();
         } catch (_) {}
       });
+      function isPlayerSurface(target) {
+        if (!target || target.nodeType !== 1) return false;
+        return !target.closest?.('button,input,select,.akwam-player-controls,.akwam-player-settings,.akwam-player-title,.akwam-ad-break');
+      }
+      let surfaceClickTimer = 0;
+      // Capture the surface click before the upstream Plyr instance can react to it,
+      // otherwise one tap would toggle playback twice and cancel itself out.
       player.addEventListener('click',event => {
         if (!settings.contains(event.target) && !settingsButton.contains(event.target)) closeSettings();
-      });
+        if (!isPlayerSurface(event.target) || adBreakStates.get(video)?.isActive()) return;
+        event.stopPropagation?.();
+        clearTimeout(surfaceClickTimer);
+        surfaceClickTimer = setTimeout(() => {
+          surfaceClickTimer = 0;
+          togglePlayback();
+        },200);
+      },true);
+      // Double-click (double-tap) the left or right side of the picture to jump ten
+      // seconds, exactly like YouTube; the centre keeps the play/pause behaviour.
+      player.addEventListener('dblclick',event => {
+        if (!isPlayerSurface(event.target) || adBreakStates.get(video)?.isActive()) return;
+        event.preventDefault?.();
+        event.stopPropagation?.();
+        event.stopImmediatePropagation?.();
+        if (surfaceClickTimer) {
+          clearTimeout(surfaceClickTimer);
+          surfaceClickTimer = 0;
+        }
+        const rect = player.getBoundingClientRect?.();
+        const width = Number(rect?.width) || 0;
+        const offset = Number(event.clientX) - Number(rect?.left);
+        if (!width || !Number.isFinite(offset)) return;
+        const ratio = offset / width;
+        if (ratio <= 0.35) seekBy(-10);
+        else if (ratio >= 0.65) seekBy(10);
+        else togglePlayback();
+      },true);
       player.addEventListener('keydown',event => {
         if (event.target?.closest?.('button,input,select')) return;
-        if (event.code === 'Space' || event.key === 'k') { event.preventDefault(); togglePlayback(); }
-        else if (event.key === 'ArrowRight') { event.preventDefault(); userProgressInteraction.add(video); video.currentTime = Math.min(video.duration || 0,video.currentTime + 10); }
-        else if (event.key === 'ArrowLeft') { event.preventDefault(); userProgressInteraction.add(video); video.currentTime = Math.max(0,video.currentTime - 10); }
+        const key = String(event.key || '');
+        if (event.code === 'Space' || key === 'k' || key === 'K') { event.preventDefault(); togglePlayback(); }
+        else if (key === 'ArrowRight' || key === 'l' || key === 'L') { event.preventDefault(); seekBy(10); }
+        else if (key === 'ArrowLeft' || key === 'j' || key === 'J') { event.preventDefault(); seekBy(-10); }
+        else if (event.shiftKey && (key === 'N' || key === 'n')) { event.preventDefault(); goToEpisode('next'); }
+        else if (event.shiftKey && (key === 'P' || key === 'p')) { event.preventDefault(); goToEpisode('previous'); }
       });
 
-      ui.append(heading,center,controls,settings);
+      ui.append(heading,center,controls,settings,flash);
       player.appendChild(ui);
       if (!pipAvailable) pipButton.remove();
       refreshOptionalSettings();
@@ -1313,6 +1452,13 @@ const bootstrapScript = String.raw`(() => {
       updateVolume();
       updateProgress();
       updateFullscreenState();
+      updateEpisodeButtons();
+      if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded',updateEpisodeButtons,{once:true});
+      }
+      // The watch page can finish rendering its previous/next links after the player
+      // mounts, so refresh the transport state once more shortly afterwards.
+      setTimeout(updateEpisodeButtons,1500);
 
       let hideTimer = 0;
       function revealControls() {
