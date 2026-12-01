@@ -862,6 +862,57 @@ test('an empty fallback closes the break silently instead of showing an error pa
   assert.doesNotMatch(bootstrapScript, /socialbar-failed/);
 });
 
+test('an empty ad retries with bounded backoff and resets spacing after a successful ad', () => {
+  const page = runWatchPage(1);
+  clickCenterPlay(page);
+  const tick = () => tickAd(page);
+  for (let second = 0; second < 15; second++) tick();
+
+  const seekTo = position => {
+    page.video.seeking = true;
+    dispatchVideoEvent(page,'seeking');
+    page.video.currentTime = position;
+    page.video.seeking = false;
+    dispatchVideoEvent(page,'seeked');
+  };
+  const failCurrentAd = () => {
+    const overlay = getAdBreak(page);
+    const frame = overlay.children[0].children.find(element => element.tagName === 'iframe');
+    page.windowListeners.get('message').at(-1)({
+      source:frame.contentWindow,
+      data:{source:'akwam-ad-frame',state:'empty'}
+    });
+    assert.equal(getAdBreak(page),undefined);
+  };
+
+  seekTo(600);
+  failCurrentAd();
+  page.video.currentTime = 659;
+  tick();
+  assert.equal(getAdBreak(page),undefined);
+  page.video.currentTime = 660;
+  tick();
+  assert.ok(getAdBreak(page));
+
+  failCurrentAd();
+  page.video.currentTime = 779;
+  tick();
+  assert.equal(getAdBreak(page),undefined);
+  page.video.currentTime = 780;
+  tick();
+  assert.ok(getAdBreak(page));
+
+  markAdReady(page);
+  for (let second = 0; second < 45; second++) tick();
+  assert.equal(getAdBreak(page),undefined);
+  page.video.currentTime = 1379;
+  tick();
+  assert.equal(getAdBreak(page),undefined);
+  page.video.currentTime = 1380;
+  tick();
+  assert.ok(getAdBreak(page));
+});
+
 test('native fullscreen ad stays inside the fullscreen player above the video', () => {
   const page = runWatchPage(1, undefined, {nativeFullscreen:true});
   clickCenterPlay(page);

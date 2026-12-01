@@ -647,6 +647,7 @@ const bootstrapScript = String.raw`(() => {
       overlay.appendChild(countdownLabel);
 
       let nextAdBreakAt = adBreakIntervalSeconds;
+      let consecutiveAdFailures = 0;
       let secondsRemaining = 0;
       let adDurationSeconds = 0;
       let savedPosition = 0;
@@ -703,11 +704,15 @@ const bootstrapScript = String.raw`(() => {
         adSettled = true;
         clearAdTimers();
         if (outcome === 'ready' || outcome === 'loaded') {
+          consecutiveAdFailures = 0;
           adReady = true;
           setAdState('loaded','');
           updateCountdown();
           restartTicker();
         } else {
+          consecutiveAdFailures++;
+          const retryDelaySeconds = Math.min(adBreakIntervalSeconds, 60 * 2 ** (consecutiveAdFailures - 1));
+          if (Number.isFinite(savedPosition)) nextAdBreakAt = savedPosition + retryDelaySeconds;
           closeAdBreak();
         }
       }
