@@ -388,7 +388,11 @@ test('the ad frame loads the Social Bar once and keeps its slot alive', async ()
   assert.match(shellHtml, /window\.open=function\(url\)/);
   assert.match(shellHtml, /post\("navigation"\)/);
   assert.match(shellHtml, /target\.protocol!=="https:"/);
-  assert.match(shellHtml, /function loadScript\(\)\{if\(loading\)return;loading=true;/);
+  assert.match(shellHtml, /function loadScript\(force\)\{if\(visible\)return;if\(loading&&\(!force\|\|Date\.now\(\)-loadStartedAt<3000\)\)return;loading=true;/);
+  assert.match(shellHtml, /loadScript\(true\);setTimeout\(check,50\);check\(\)/);
+  assert.match(shellHtml, /token>1\?/);
+  assert.match(shellHtml, /if\(visibleBox\(candidate\)\)return candidate/);
+  assert.doesNotMatch(shellHtml, /if\(!visible\)post\("empty"\)\},10000\)/);
   assert.match(shellHtml, /data\.source!=="akwam-ad-host"/);
   assert.doesNotMatch(shellHtml, /id="akwam-direct-link"/);
   assert.doesNotMatch(shellHtml, /asiafilm\.org/);

@@ -610,6 +610,31 @@ test('a stalled ad frame still resumes playback after the expanded grace period'
   assert.equal(watchdog.cleared,true);
 });
 
+test('a failed ad script retries once inside the same break before closing', () => {
+  const page = runWatchPage(1);
+  clickCenterPlay(page,false);
+  const overlay = getAdBreak(page);
+  const frame = overlay.children[0].children.find(element => element.tagName === 'iframe');
+  const state = overlay.children[0].children.find(element => element.className === 'akwam-ad-state');
+  const emitError = () => page.windowListeners.get('message').at(-1)({
+    source:frame.contentWindow,
+    data:{source:'akwam-ad-frame',state:'error'}
+  });
+
+  emitError();
+  assert.ok(getAdBreak(page));
+  assert.match(state.children[1].textContent,/إعادة محاولة/);
+  const retry = page.timers.filter(timer => timer.delay === 1200 && !timer.cleared).at(-1);
+  assert.ok(retry);
+  retry.callback();
+  assert.ok(getAdBreak(page));
+  assert.ok(page.timers.some(timer => timer.delay === 6000 && !timer.cleared));
+
+  emitError();
+  assert.equal(getAdBreak(page),undefined);
+  assert.equal(page.video.paused,false);
+});
+
 test('the ad countdown starts only after its frame is ready', () => {
   const page = runWatchPage(1);
   clickCenterPlay(page,false);
