@@ -712,7 +712,7 @@ export const bootstrapScript = String.raw`(() => {
         if (adFrame) return adFrame;
         const src = adFrameUrl();
         if (!src) return null;
-        const frame = makeAdFrame('allow-scripts allow-same-origin allow-forms');
+        const frame = makeAdFrame('allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox');
         adFrame = frame;
         window.removeEventListener?.('message',handleAdMessage);
         window.addEventListener('message',handleAdMessage);
