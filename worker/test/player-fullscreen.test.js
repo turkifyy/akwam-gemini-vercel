@@ -258,13 +258,25 @@ function runWatchPage(episode, sessionStorage = createStorage(), options = {}) {
       return null;
     },
     querySelectorAll(selector) {
-      if (selector === 'a[href*="/watch/"]' && options.nextEpisodeUrl) {
-        return [{
-          innerText:'التالي',
-          getAttribute() { return ''; },
-          href:options.nextEpisodeUrl,
-          classList:{contains() { return false; }}
-        }];
+      if (selector === 'a[href*="/watch/"]') {
+        const links = [];
+        if (options.nextEpisodeUrl) {
+          links.push({
+            innerText:'التالي',
+            getAttribute() { return ''; },
+            href:options.nextEpisodeUrl,
+            classList:{contains() { return false; }}
+          });
+        }
+        if (options.previousEpisodeUrl) {
+          links.push({
+            innerText:'السابق',
+            getAttribute() { return ''; },
+            href:options.previousEpisodeUrl,
+            classList:{contains() { return false; }}
+          });
+        }
+        return links;
       }
       return [];
     },
@@ -1610,4 +1622,97 @@ test('a late landscape reading after exit is pushed back to portrait', async () 
   page.orientation.dispatchChange();
 
   assert.equal(page.orientation.lockCalls.includes('portrait'), true);
+});
+
+test('the ten-second buttons seek both ways and clamp at the episode edges', () => {
+  const page = runWatchPage(1);
+  const back = page.player.querySelector('.akwam-player-back-10');
+  const forward = page.player.querySelector('.akwam-player-forward-10');
+  assert.ok(back);
+  assert.ok(forward);
+  assert.equal(back.attributes['aria-label'], 'رجوع 10 ثوانٍ');
+  assert.equal(forward.attributes['aria-label'], 'تقديم 10 ثوانٍ');
+
+  page.video.currentTime = 100;
+  forward.dispatch('click');
+  assert.equal(page.video.currentTime, 110);
+  back.dispatch('click');
+  assert.equal(page.video.currentTime, 100);
+
+  page.video.currentTime = 4;
+  back.dispatch('click');
+  assert.equal(page.video.currentTime, 0);
+
+  page.video.currentTime = 1798;
+  forward.dispatch('click');
+  assert.equal(page.video.currentTime, 1800);
+});
+
+test('the skip buttons show a transient seek indicator', () => {
+  const page = runWatchPage(1);
+  const flash = page.player.querySelector('.akwam-player-flash');
+  assert.ok(flash);
+  assert.equal(flash.classList.contains('is-visible'), false);
+  page.player.querySelector('.akwam-player-forward-10').dispatch('click');
+  assert.equal(flash.classList.contains('is-visible'), true);
+  assert.equal(flash.style.left, '74%');
+  page.player.querySelector('.akwam-player-back-10').dispatch('click');
+  assert.equal(flash.style.left, '26%');
+});
+
+test('the play button pauses playback and keeps its label in sync', () => {
+  const page = runWatchPage(1);
+  const play = page.player.querySelector('.akwam-player-play');
+  page.video.paused = false;
+  play.dispatch('click');
+  assert.equal(page.video.paused, true);
+  assert.equal(play.attributes['aria-label'], 'تشغيل');
+  page.video.paused = false;
+  dispatchVideoEvent(page,'playing');
+  assert.equal(play.attributes['aria-label'], 'إيقاف مؤقت');
+});
+
+test('next and previous episode buttons follow the page neighbour links', () => {
+  const nextEpisodeUrl = 'https://worker.example/site/en/watch/181288/102399/show/episode-11';
+  const previousEpisodeUrl = 'https://worker.example/site/en/watch/181288/102001/show/episode-1';
+  const page = runWatchPage(1, undefined, {nextEpisodeUrl,previousEpisodeUrl});
+  const previous = page.player.querySelector('.akwam-player-previous-episode');
+  const next = page.player.querySelector('.akwam-player-next-episode');
+  assert.ok(previous);
+  assert.ok(next);
+  assert.equal(previous.disabled, false);
+  assert.equal(next.disabled, false);
+
+  next.dispatch('click');
+  assert.deepEqual(page.navigation, [nextEpisodeUrl]);
+  assert.equal(page.actions.includes('play'), false);
+});
+
+test('episode buttons stay disabled when the page has no neighbour links', () => {
+  const page = runWatchPage(1);
+  const previous = page.player.querySelector('.akwam-player-previous-episode');
+  const next = page.player.querySelector('.akwam-player-next-episode');
+  assert.equal(previous.disabled, true);
+  assert.equal(next.disabled, true);
+  assert.equal(previous.attributes['aria-disabled'], 'true');
+  previous.dispatch('click');
+  next.dispatch('click');
+  assert.deepEqual(page.navigation, []);
+});
+
+test('keyboard shortcuts mirror the transport buttons', () => {
+  const page = runWatchPage(1, undefined, {nextEpisodeUrl:'https://worker.example/site/en/watch/181288/102399/show/episode-11'});
+  const press = (key, options = {}) => {
+    const event = {key,code:options.code || '',shiftKey:options.shiftKey === true,target:{closest() { return null; }},preventDefault() {}};
+    for (const callback of page.listeners.get('player:keydown') || []) callback(event);
+  };
+  page.video.currentTime = 100;
+  press('l');
+  assert.equal(page.video.currentTime, 110);
+  press('j');
+  assert.equal(page.video.currentTime, 100);
+  press('ArrowRight');
+  assert.equal(page.video.currentTime, 110);
+  press('N', {shiftKey:true});
+  assert.deepEqual(page.navigation, ['https://worker.example/site/en/watch/181288/102399/show/episode-11']);
 });
