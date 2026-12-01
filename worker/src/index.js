@@ -16,6 +16,7 @@ const MAX_BODY_BYTES = 32768;
 const EPISODE_CATEGORIES = [['turkish','32'],['indian','31'],['korean','33'],['foreign','30']];
 const AD_FRAME_PATH = '/__bridge/ad-frame';
 const AD_SOCIAL_BAR_URL = 'https://bancadeltempoidea.org/14/8a3f583cff4b21baa241982099a374f0';
+const AD_DIRECT_LINK_URL = 'https://asiafilm.org/4/397db7f27bcb1e058e7ac9ba2a034a28';
 let episodeUpdatesCache = null;
 
 export default {
@@ -237,7 +238,18 @@ async function handleAdFrame(request, env, url) {
   const headers = adFrameHeaders(url.origin, parentOrigin);
   headers.set('X-Robots-Tag','noindex');
   headers.set('Content-Type','text/html; charset=utf-8');
-  return new Response(request.method === 'HEAD' ? null : socialBarShellHtml(), {status:200, headers});
+  return new Response(request.method === 'HEAD' ? null : socialBarShellHtml(directLinkUrl(env)), {status:200, headers});
+}
+
+function directLinkUrl(env) {
+  const configured = env && Object.prototype.hasOwnProperty.call(env, 'AD_DIRECT_LINK_URL')
+    ? String(env.AD_DIRECT_LINK_URL == null ? '' : env.AD_DIRECT_LINK_URL).trim()
+    : AD_DIRECT_LINK_URL;
+  return /^https:\/\/[^\s"'<>`]+$/i.test(configured) ? configured : '';
+}
+
+function escapeAttribute(value) {
+  return String(value).replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
 }
 
 function adFrameHeaders(origin, parentOrigin) {
@@ -249,19 +261,27 @@ function adFrameHeaders(origin, parentOrigin) {
   });
 }
 
-// The ad slot is a single Social Bar surface. Adsterra's Direct Link is a redirect
-// landing page, not a creative: embedding it painted a blank or "refused to connect"
-// frame whenever the advertiser blocked or capped the request. The Social Bar script
-// stays loaded while it has a visible creative, so later ad breaks reuse the same
-// instance. If a break produced no creative (blocked, slow, no fill, or a vanished
-// banner), the next `show` reloads the script instead of leaving the slot dead.
-// The shell deliberately has no fixed "empty" timer: the player owns the readiness
-// grace period (16s first load, 6s later), so a slow ad is not cut off prematurely.
-function socialBarShellHtml() {
+// The player ad surface layers two Adsterra products inside one worker-origin
+// shell: the Direct Link creative fills the slot, the Social Bar sits on top of
+// it. The Direct Link is the primary creative for the break; the Social Bar keeps
+// paying when the direct surface is blocked, capped or slow to answer. Both share
+// this frame so the player still mounts a single iframe and the click policy
+// (trusted clicks only, https only, never a top navigation) stays in one place.
+// The shell has no fixed "empty" timer: the player owns the readiness grace
+// period (16s first load, 6s later), so a slow ad is not cut off prematurely.
+function socialBarShellHtml(directLinkUrl = '') {
+  const direct = directLinkUrl
+    ? '<iframe id="akwam-direct-link" title="إعلان ممول" src="' + escapeAttribute(directLinkUrl) + '"' +
+      ' data-src="' + escapeAttribute(directLinkUrl) + '" loading="eager"' +
+      ' referrerpolicy="strict-origin-when-cross-origin"' +
+      ' sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox"></iframe>'
+    : '';
   return '<!doctype html><html lang="ar" dir="ltr"><head><meta charset="utf-8">' +
     '<meta name="viewport" content="width=device-width,initial-scale=1">' +
     '<meta name="robots" content="noindex">' +
     '<style>html,body{margin:0;padding:0;width:100%;height:100%;overflow:hidden;background:transparent}' +
+    '#akwam-dl-slot{position:fixed;inset:0;z-index:0;display:grid;place-items:center;overflow:hidden;background:transparent}' +
+    '#akwam-direct-link{display:block;width:100%;height:100%;border:0;background:transparent}' +
     '#akwam-sb-slot{position:fixed;top:50%;left:50%;right:auto;z-index:2147483646;transform:translate(-50%,-50%);display:grid;place-items:center;width:min(320px,calc(100vw - 24px));max-height:min(44vh,320px);padding:0;box-sizing:border-box;background:transparent;pointer-events:auto;animation:akwam-social-bar-enter .42s cubic-bezier(.2,.8,.2,1) both}' +
     '#akwam-sb-slot iframe,#akwam-sb-slot div,[id^="container-"]{box-sizing:border-box!important;max-width:min(320px,calc(100vw - 24px))!important;max-height:min(44vh,320px)!important}' +
     '#akwam-sb-slot [id^="container-"],body>[id^="container-"]{position:fixed!important;top:50%!important;left:50%!important;right:auto!important;bottom:auto!important;transform:translate(-50%,-50%)!important;z-index:2147483646!important;width:min(320px,calc(100vw - 24px))!important}' +
@@ -269,26 +289,28 @@ function socialBarShellHtml() {
     '@keyframes akwam-social-bar-enter{from{translate:100vw 0;opacity:0}to{translate:0 0;opacity:1}}' +
     '@media(prefers-reduced-motion:reduce){#akwam-sb-slot,body>[id^="container-"]{animation:none!important;translate:none!important}}' +
     '@media(max-width:600px){#akwam-sb-slot{width:calc(100vw - 16px);max-height:40vh}#akwam-sb-slot [id^="container-"],body>[id^="container-"]{left:50%!important;right:auto!important;width:calc(100vw - 16px)!important;max-height:40vh!important}}' +
-    '</style></head><body><div id="akwam-sb-slot"></div><script>(function(){' +
-    'var visible=false,loading=false,loadStartedAt=0,loadToken=0,poll=null,trustedClick=false,navigationStarted=false;' +
+    '</style></head><body><div id="akwam-dl-slot">' + direct + '</div><div id="akwam-sb-slot"></div><script>(function(){' +
+    'var visible=false,social=false,loading=false,loadStartedAt=0,loadToken=0,poll=null,trustedClick=false,navigationStarted=false,directLoaded=false,directToken=0;' +
     'function post(state){try{parent.postMessage({source:"akwam-ad-frame",state:state},"*")}catch(_){}}' +
     'function navigate(url){if(!trustedClick)return false;var target;try{target=new URL(String(url),location.href)}catch(_){return false}if(target.protocol!=="https:")return false;if(navigationStarted)return true;navigationStarted=true;post("navigation");try{location.assign(target.href);return true}catch(_){navigationStarted=false;return false}}' +
     'window.open=function(url){return navigate(url)?window:null};' +
     'document.addEventListener("click",function(event){if(event.isTrusted)trustedClick=true;setTimeout(function(){trustedClick=false},0)},true);' +
     'document.addEventListener("click",function(event){if(!event.isTrusted)return;var node=event.target&&event.target.nodeType===1?event.target:event.target&&event.target.parentElement;var anchor=node&&node.closest?node.closest("a[href]"):null;if(!anchor)return;var href=anchor.getAttribute("href")||"";if(!href||/^\\s*(?:#|javascript:|data:|mailto:|tel:)/i.test(href))return;if(navigate(anchor.href))event.preventDefault()},false);' +
     'function visibleBox(el){if(!el||!el.getBoundingClientRect)return false;var box=el.getBoundingClientRect();if(box.width<60||box.height<24)return false;try{var style=window.getComputedStyle(el);if(style.display==="none"||style.visibility==="hidden"||Number(style.opacity)===0)return false}catch(_){}return true}' +
-    'function creative(){var slot=document.getElementById("akwam-sb-slot");if(slot){for(var index=0;index<slot.children.length;index++)if(visibleBox(slot.children[index]))return slot.children[index]}var nodes=document.body?document.body.children:[];for(var node=0;node<nodes.length;node++){var candidate=nodes[node];if(!candidate||candidate===slot)continue;if(/^(?:SCRIPT|STYLE|LINK|META|TEMPLATE)$/.test(candidate.tagName))continue;if(visibleBox(candidate))return candidate}var known=document.querySelectorAll("iframe[id^=\\"container-\\"],div[id^=\\"container-\\"]");for(var item=0;item<known.length;item++)if(visibleBox(known[item]))return known[item];return null}' +
-    'function check(){var now=Boolean(creative());if(now===visible)return;visible=now;post(now?"ready":"empty")}' +
+    'function creative(){var slot=document.getElementById("akwam-sb-slot");if(slot){for(var index=0;index<slot.children.length;index++)if(visibleBox(slot.children[index]))return slot.children[index]}var nodes=document.body?document.body.children:[];for(var node=0;node<nodes.length;node++){var candidate=nodes[node];if(!candidate||candidate===slot||candidate.id==="akwam-dl-slot")continue;if(/^(?:SCRIPT|STYLE|LINK|META|TEMPLATE)$/.test(candidate.tagName))continue;if(visibleBox(candidate))return candidate}var known=document.querySelectorAll?document.querySelectorAll("iframe[id^=\\"container-\\"],div[id^=\\"container-\\"]"):[];for(var item=0;item<known.length;item++)if(visibleBox(known[item]))return known[item];return null}' +
+    'function check(){social=Boolean(creative());var now=social||directLoaded;if(now===visible)return;visible=now;post(now?"ready":"empty")}' +
     'function startWatching(){if(poll)return;try{new MutationObserver(check).observe(document.body||document.documentElement,{childList:true,subtree:true,attributes:true,attributeFilter:["style","class","hidden"]})}catch(_){}poll=setInterval(check,1000)}' +
-    'function loadScript(force){if(visible)return;if(loading&&(!force||Date.now()-loadStartedAt<3000))return;loading=true;loadStartedAt=Date.now();var token=++loadToken;' +
+    'function loadScript(force){if(social)return;if(loading&&(!force||Date.now()-loadStartedAt<3000))return;loading=true;loadStartedAt=Date.now();var token=++loadToken;' +
     'try{var previous=document.getElementById("akwam-sb-script");if(previous&&previous.parentNode)previous.parentNode.removeChild(previous)}catch(_){}' +
     'var script=document.createElement("script");script.id="akwam-sb-script";script.async=true;script.setAttribute("data-cfasync","false");' +
     'var base="' + AD_SOCIAL_BAR_URL + '";script.src=base+(token>1?(base.indexOf("?")>=0?"&":"?")+"r="+Date.now():"");' +
     'script.onload=function(){if(token!==loadToken)return;loading=false;setTimeout(check,300)};' +
-    'script.onerror=function(){if(token!==loadToken)return;loading=false;if(!visible)post("error")};' +
+    'script.onerror=function(){if(token!==loadToken)return;loading=false;if(!visible&&!directLoaded)post("error")};' +
     '(document.body||document.documentElement).appendChild(script)}' +
-    'window.addEventListener("message",function(event){if(event.source!==parent)return;var data=event.data;if(!data||data.source!=="akwam-ad-host")return;if(data.action!=="show")return;startWatching();loadScript(true);setTimeout(check,50);check()});' +
-    'post("boot");startWatching();loadScript(false);' +
+    'function loadDirect(force){var frame=document.getElementById("akwam-direct-link");if(!frame)return;if(directLoaded&&!force)return;var base=frame.getAttribute("data-src")||"";if(!base)return;directToken++;if(directToken<2)return;try{frame.src=base+(base.indexOf("?")>=0?"&":"?")+"r="+Date.now()}catch(_){}}' +
+    'var direct=document.getElementById("akwam-direct-link");if(direct){direct.addEventListener("load",function(){directLoaded=true;check()});direct.addEventListener("error",function(){directLoaded=false;if(!visible&&!social)post("error")})}' +
+    'window.addEventListener("message",function(event){if(event.source!==parent)return;var data=event.data;if(!data||data.source!=="akwam-ad-host")return;if(data.action!=="show")return;startWatching();loadDirect(true);loadScript(true);setTimeout(check,50);check()});' +
+    'post("boot");startWatching();setTimeout(function(){loadScript(false)},0);' +
     '})();</script></body></html>';
 }
 

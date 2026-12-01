@@ -698,7 +698,7 @@ test('fullscreen ad pauses at the exact position and resumes after forty-five se
   assert.equal(adFrame.src, 'https://worker.example/__bridge/ad-frame?p=https%3A%2F%2Fparent.example');
   assert.equal(adFrame.attributes.title, 'إعلان ممول');
   assert.equal(adFrame.attributes.loading, 'eager');
-  assert.equal(adFrame.attributes.sandbox, 'allow-scripts allow-same-origin allow-forms');
+  assert.equal(adFrame.attributes.sandbox, 'allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox');
   assert.equal(frameShell.className, 'akwam-ad-frame-shell');
   assert.equal(frameShell.children.length, 4);
   const adState = frameShell.children.find(element => element.className === 'akwam-ad-state');
@@ -819,7 +819,7 @@ test('the ad slot uses the worker endpoint and the Social Bar shell drives its s
   const adFrame = frameShell.children.find(element => element.tagName === 'iframe');
   assert.match(adFrame.src, /^https:\/\/worker\.example\/__bridge\/ad-frame\?p=/);
   assert.doesNotMatch(adFrame.src, /asiafilm\.org/);
-  assert.equal(adFrame.attributes.sandbox, 'allow-scripts allow-same-origin allow-forms');
+  assert.equal(adFrame.attributes.sandbox, 'allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox');
   assert.doesNotMatch(adFrame.src, /bancadeltempoidea/);
 
   const message = page.windowListeners.get('message').at(-1);

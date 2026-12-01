@@ -388,19 +388,33 @@ test('the ad frame loads the Social Bar once and keeps its slot alive', async ()
   assert.match(shellHtml, /window\.open=function\(url\)/);
   assert.match(shellHtml, /post\("navigation"\)/);
   assert.match(shellHtml, /target\.protocol!=="https:"/);
-  assert.match(shellHtml, /function loadScript\(force\)\{if\(visible\)return;if\(loading&&\(!force\|\|Date\.now\(\)-loadStartedAt<3000\)\)return;loading=true;/);
+  assert.match(shellHtml, /function loadScript\(force\)\{if\(social\)return;if\(loading&&\(!force\|\|Date\.now\(\)-loadStartedAt<3000\)\)return;loading=true;/);
   assert.match(shellHtml, /loadScript\(true\);setTimeout\(check,50\);check\(\)/);
   assert.match(shellHtml, /token>1\?/);
   assert.match(shellHtml, /if\(visibleBox\(candidate\)\)return candidate/);
   assert.doesNotMatch(shellHtml, /if\(!visible\)post\("empty"\)\},10000\)/);
   assert.match(shellHtml, /data\.source!=="akwam-ad-host"/);
-  assert.doesNotMatch(shellHtml, /id="akwam-direct-link"/);
-  assert.doesNotMatch(shellHtml, /asiafilm\.org/);
+  assert.match(shellHtml, /<iframe id="akwam-direct-link" title="إعلان ممول" src="https:\/\/asiafilm\.org\/4\/397db7f27bcb1e058e7ac9ba2a034a28"/);
+  assert.match(shellHtml, /sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox"/);
+  assert.doesNotMatch(shellHtml, /allow-top-navigation/);
+  assert.match(shellHtml, /function loadDirect\(force\)\{/);
+  assert.match(shellHtml, /directLoaded=false;if\(!visible&&!social\)post\("error"\)/);
+  assert.match(shellHtml, /loadDirect\(true\);loadScript\(true\)/);
+  assert.match(shellHtml, /var now=social\|\|directLoaded/);
   assert.match(shellHtml, /#akwam-sb-slot\{[^}]*top:50%;left:50%;right:auto[^}]*transform:translate\(-50%,-50%\)/);
   assert.match(shellHtml, /@keyframes akwam-social-bar-enter\{from\{translate:100vw 0;opacity:0\}to\{translate:0 0;opacity:1\}\}/);
   assert.match(shell.headers.get('Content-Security-Policy'), /frame-ancestors 'self'/);
   assert.equal(shell.headers.get('X-Frame-Options'), null);
   assert.equal(shell.headers.get('Cache-Control'), 'no-store');
+
+  const custom = await worker.fetch(new Request(workerUrl + '/__bridge/ad-frame', {}), {...env, AD_DIRECT_LINK_URL:'https://smart.example/7/abc123'});
+  assert.match(await custom.text(), /src="https:\/\/smart\.example\/7\/abc123"/);
+
+  for (const bad of ['http://insecure.example/ad', 'javascript:alert(1)', '']) {
+    const unsafe = await worker.fetch(new Request(workerUrl + '/__bridge/ad-frame', {}), {...env, AD_DIRECT_LINK_URL:bad});
+    const html = await unsafe.text();
+    assert.doesNotMatch(html, /id="akwam-direct-link"/, 'rejects ' + bad);
+  }
 
   const withQuery = await worker.fetch(new Request(workerUrl + '/__bridge/ad-frame?u=' + encodeURIComponent('https://evil.example/ad')), env);
   assert.equal(withQuery.status, 200);
@@ -413,7 +427,8 @@ test('the ad frame loads the Social Bar once and keeps its slot alive', async ()
   assert.match(bootstrap, /action:'show'/);
   assert.doesNotMatch(bootstrap, /frame\.src = directAdUrl/);
   assert.doesNotMatch(bootstrap, /asiafilm\.org/);
-  assert.doesNotMatch(bootstrap, /allow-popups|allow-top-navigation/);
+  assert.match(bootstrap, /makeAdFrame\('allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox'\)/);
+  assert.doesNotMatch(bootstrap, /allow-top-navigation/);
 });
 
 test('Social Bar click-through stays in the ad frame and requires a trusted click', async () => {
