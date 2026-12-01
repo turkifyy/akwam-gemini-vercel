@@ -375,7 +375,7 @@ test('injected scripts bypass stale browser caches', async () => {
   }
 });
 
-test('the ad frame combines only frame-safe Direct Links with a centered Social Bar', async () => {
+test('the ad frame loads the Social Bar once and keeps its slot alive', async () => {
   const bootstrap = await readFile(new URL('../src/bootstrap.js', import.meta.url), 'utf8');
   const env = {ALLOWED_PARENT_ORIGINS:'https://series.example.vercel.app'};
   const socialBar = /https:\/\/bancadeltempoidea\.org\/14\/8a3f583cff4b21baa241982099a374f0/;
@@ -388,73 +388,27 @@ test('the ad frame combines only frame-safe Direct Links with a centered Social 
   assert.match(shellHtml, /window\.open=function\(url\)/);
   assert.match(shellHtml, /post\("navigation"\)/);
   assert.match(shellHtml, /target\.protocol!=="https:"/);
-  assert.match(shellHtml, /timer=setTimeout\(function\(\)\{if\(!ready\)finish\("empty"\)\},15000\);/);
+  assert.match(shellHtml, /function loadScript\(\)\{if\(loading\)return;loading=true;/);
+  assert.match(shellHtml, /data\.source!=="akwam-ad-host"/);
   assert.doesNotMatch(shellHtml, /id="akwam-direct-link"/);
+  assert.doesNotMatch(shellHtml, /asiafilm\.org/);
   assert.match(shellHtml, /#akwam-sb-slot\{[^}]*top:50%;left:50%;right:auto[^}]*transform:translate\(-50%,-50%\)/);
   assert.match(shellHtml, /@keyframes akwam-social-bar-enter\{from\{translate:100vw 0;opacity:0\}to\{translate:0 0;opacity:1\}\}/);
   assert.match(shell.headers.get('Content-Security-Policy'), /frame-ancestors 'self'/);
   assert.equal(shell.headers.get('X-Frame-Options'), null);
   assert.equal(shell.headers.get('Cache-Control'), 'no-store');
 
-  const foreign = await worker.fetch(new Request(workerUrl + '/__bridge/ad-frame?u=' + encodeURIComponent('https://evil.example/ad')), env);
-  assert.equal(foreign.status, 200);
-  assert.equal(foreign.headers.get('Location'), null);
-
-  const realFetch = globalThis.fetch;
-  const probe = headers => async () => new Response('<html><body><p>' + 'x'.repeat(400) + '</p></body></html>', {status:200, headers});
-  const embedEnv = {...env, AD_FRAME_EMBED:'1'};
-  try {
-    globalThis.fetch = probe({'content-type':'text/html','x-frame-options':'SAMEORIGIN'});
-    const blocked = await worker.fetch(new Request(workerUrl + '/__bridge/ad-frame?u=' + encodeURIComponent('https://asiafilm.org/4/x')), embedEnv);
-    assert.equal(blocked.status, 200);
-    assert.equal(blocked.headers.get('Location'), null);
-    assert.match(await blocked.text(), socialBar);
-
-    globalThis.fetch = probe({'content-type':'text/html','content-security-policy':"frame-ancestors 'self'"});
-    const cspBlocked = await worker.fetch(new Request(workerUrl + '/__bridge/ad-frame?u=' + encodeURIComponent('https://asiafilm.org/4/x')), embedEnv);
-    assert.equal(cspBlocked.headers.get('Location'), null);
-    assert.match(await cspBlocked.text(), socialBar);
-
-    globalThis.fetch = probe({'content-type':'text/html'});
-    const frameable = await worker.fetch(new Request(workerUrl + '/__bridge/ad-frame?u=' + encodeURIComponent('https://asiafilm.org/4/x')), env);
-    assert.equal(frameable.status, 200);
-    assert.equal(frameable.headers.get('Location'), null);
-    const disabledShell = await frameable.text();
-    assert.match(disabledShell, socialBar);
-    assert.doesNotMatch(disabledShell, /id="akwam-direct-link"/);
-
-    const creativeAd = await worker.fetch(new Request(workerUrl + '/__bridge/ad-frame?u=' + encodeURIComponent('https://asiafilm.org/4/x')), embedEnv);
-    assert.equal(creativeAd.status, 200);
-    assert.equal(creativeAd.headers.get('Location'), null);
-    const creativeHtml = await creativeAd.text();
-    assert.match(creativeHtml, /id="akwam-direct-link"[^>]+src="https:\/\/asiafilm\.org\/4\/x"/);
-    assert.match(creativeHtml, /sandbox="allow-scripts allow-same-origin allow-forms"/);
-    assert.match(creativeHtml, socialBar);
-    assert.match(creativeHtml, /#akwam-sb-slot\{[^}]*top:50%;left:50%;right:auto[^}]*transform:translate\(-50%,-50%\)/);
-
-    globalThis.fetch = async () => new Response('<html><head><meta http-equiv="refresh" content="0;url=https://advertiser.example/"></head><body>' + 'x'.repeat(400) + '</body></html>', {status:200, headers:{'content-type':'text/html'}});
-    const redirectAd = await worker.fetch(new Request(workerUrl + '/__bridge/ad-frame?u=' + encodeURIComponent('https://asiafilm.org/4/x')), embedEnv);
-    assert.equal(redirectAd.headers.get('Location'), null);
-    assert.match(await redirectAd.text(), socialBar);
-
-    globalThis.fetch = async () => new Response('<html><body><script>location.href="https://prelander.example/"<\/script><p>' + 'x'.repeat(400) + '</p></body></html>', {status:200, headers:{'content-type':'text/html'}});
-    const prelander = await worker.fetch(new Request(workerUrl + '/__bridge/ad-frame?u=' + encodeURIComponent('https://asiafilm.org/4/x')), embedEnv);
-    assert.equal(prelander.status, 200);
-    assert.match(await prelander.text(), /id="akwam-direct-link"/);
-
-    globalThis.fetch = probe({'content-type':'text/html'});
-    const allowed = await worker.fetch(new Request(workerUrl + '/__bridge/ad-frame?u=' + encodeURIComponent('https://asiafilm.org/4/x')), embedEnv);
-    assert.equal(allowed.status, 200);
-    assert.match(await allowed.text(), /id="akwam-direct-link"/);
-  } finally {
-    globalThis.fetch = realFetch;
-  }
+  const withQuery = await worker.fetch(new Request(workerUrl + '/__bridge/ad-frame?u=' + encodeURIComponent('https://evil.example/ad')), env);
+  assert.equal(withQuery.status, 200);
+  assert.equal(withQuery.headers.get('Location'), null);
+  assert.equal(await withQuery.text(), shellHtml);
 
   assert.match(bootstrap, /__bridge\/ad-frame/);
   assert.match(bootstrap, /settleAd\('failed'\)/);
   assert.match(bootstrap, /akwam-ad-frame/);
-  assert.match(bootstrap, /تتصفح موقع المعلن داخل مشغل الفيديو/);
+  assert.match(bootstrap, /action:'show'/);
   assert.doesNotMatch(bootstrap, /frame\.src = directAdUrl/);
+  assert.doesNotMatch(bootstrap, /asiafilm\.org/);
   assert.doesNotMatch(bootstrap, /allow-popups|allow-top-navigation/);
 });
 
@@ -496,9 +450,9 @@ test('Social Bar click-through stays in the ad frame and requires a trusted clic
   assert.deepEqual(anchorCase.assignments,['https://advertiser.example/catalog']);
 });
 
-test('Wrangler enables only the guarded ad-frame embedding path', async () => {
+test('Wrangler no longer carries the removed ad-frame embed flag', async () => {
   const config = await readFile(new URL('../wrangler.toml', import.meta.url), 'utf8');
-  assert.match(config, /^AD_FRAME_EMBED\s*=\s*"1"$/m);
+  assert.doesNotMatch(config, /AD_FRAME_EMBED/);
 });
 
 test('Korean and foreign archive posters keep labels when titles need no translation', async () => {

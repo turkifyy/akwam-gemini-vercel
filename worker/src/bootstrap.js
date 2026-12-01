@@ -281,6 +281,7 @@ export const bootstrapScript = String.raw`(() => {
     const adBreakDurationSeconds = 45;
     const openingAdDurationSeconds = 15;
     const adFrameWatchdogTimeoutMs = 16000;
+    const adFrameProbeTimeoutMs = 6000;
     document.addEventListener('click', event => {
       const target = event.target?.nodeType === 1 ? event.target : event.target?.parentElement;
       const link = target?.closest?.('a[target="_blank"]');
@@ -409,6 +410,9 @@ export const bootstrapScript = String.raw`(() => {
       '.akwam-ad-supported:not(.akwam-immersive-player){position:relative!important}' +
       '.akwam-ad-break{position:absolute!important;inset:0!important;z-index:2147483646!important;display:grid!important;place-items:center!important;overflow:hidden!important;background:radial-gradient(circle at 50% 35%,#1b2740,#07090f 68%)!important}' +
       '.akwam-ad-break-immersive{position:fixed!important;inset:0!important;z-index:2147483647!important}' +
+      // The slot is hidden instead of unmounted so the loaded Social Bar stays alive
+      // between breaks; unmounting the iframe would reload it and burn the network cap.
+      '.akwam-ad-break.akwam-ad-idle{opacity:0!important;visibility:hidden!important;pointer-events:none!important}' +
       '.akwam-ad-frame-shell{position:absolute!important;inset:0!important;overflow:hidden!important;border:0!important;border-radius:0!important;background:transparent!important;box-shadow:none!important}' +
       '.akwam-ad-frame{display:block!important;width:100%!important;height:100%!important;border:0!important;background:transparent!important}' +
       '.akwam-ad-state{position:absolute!important;inset:0!important;z-index:3!important;display:grid!important;place-content:center!important;gap:12px!important;padding:24px!important;color:#fff!important;background:#07090fe8!important;text-align:center!important;font:500 14px/1.5 system-ui,sans-serif!important}' +
@@ -595,7 +599,7 @@ export const bootstrapScript = String.raw`(() => {
       player.classList.add('akwam-ad-supported');
 
       const overlay = document.createElement('div');
-      overlay.className = 'akwam-ad-break';
+      overlay.className = 'akwam-ad-break akwam-ad-idle';
       overlay.setAttribute('role','region');
       overlay.setAttribute('aria-label','إعلان');
 
@@ -662,8 +666,6 @@ export const bootstrapScript = String.raw`(() => {
       let adNavigationActive = false;
       let adReturning = false;
 
-      const directAdUrl = 'https://asiafilm.org/4/397db7f27bcb1e058e7ac9ba2a034a28';
-
       function clearAdTimers() {
         if (adWatchdogTimer !== null) clearTimeout(adWatchdogTimer);
         adWatchdogTimer = null;
@@ -686,12 +688,13 @@ export const bootstrapScript = String.raw`(() => {
         return frame;
       }
 
-      // The worker keeps this outer frame on its own origin, then places only a
-      // frame-safe Direct Link inside it with the Social Bar layered above it.
+      // The worker serves one persistent Social Bar slot. It is loaded a single time
+      // per episode: Adsterra caps the same visitor after the first impressions, so
+      // tearing the frame down after every break both wastes that cap and leaves the
+      // next break with nothing to show.
       function adFrameUrl() {
         try {
           const url = new URL('/__bridge/ad-frame', workerOrigin);
-          url.searchParams.set('u', directAdUrl);
           if (adFrameParentOrigin) url.searchParams.set('p', adFrameParentOrigin);
           return url.href;
         } catch (_) {
@@ -699,50 +702,55 @@ export const bootstrapScript = String.raw`(() => {
         }
       }
 
-      function settleAd(outcome) {
-        if (adSettled) return;
-        adSettled = true;
-        clearAdTimers();
-        if (outcome === 'ready' || outcome === 'loaded') {
-          consecutiveAdFailures = 0;
-          adReady = true;
-          setAdState('loaded','');
-          updateCountdown();
-          restartTicker();
-        } else {
-          consecutiveAdFailures++;
-          const retryDelaySeconds = Math.min(adBreakIntervalSeconds, 60 * 2 ** (consecutiveAdFailures - 1));
-          if (Number.isFinite(savedPosition)) nextAdBreakAt = savedPosition + retryDelaySeconds;
-          closeAdBreak();
-        }
-      }
-
-      function startAd() {
-        clearAdTimers();
-        adSettled = false;
-        adNavigationActive = false;
-        adReturning = false;
-        adNavigation.hidden = true;
-        if (adFrame) adFrame.remove();
-        adFrame = makeAdFrame('allow-scripts allow-same-origin allow-forms');
-        const frame = adFrame;
-        setAdState('loading','جارٍ تحميل الإعلان…');
+      function ensureAdFrame() {
+        if (adFrame) return adFrame;
+        const src = adFrameUrl();
+        if (!src) return null;
+        const frame = makeAdFrame('allow-scripts allow-same-origin allow-forms');
+        adFrame = frame;
         window.removeEventListener?.('message',handleAdMessage);
         window.addEventListener('message',handleAdMessage);
         frame.addEventListener('error',() => {
-          if (adFrame === frame) settleAd('failed');
+          if (adFrame === frame) {
+            adReady = false;
+            if (adActive) settleAd('failed');
+          }
         });
-        const src = adFrameUrl();
-        if (!src) {
-          settleAd('failed');
-          return;
-        }
         frame.src = src;
         adFrameShell.insertBefore(frame,adState);
-        // A frame that never fires load (or a shell that never fills) must not hold playback.
-        adWatchdogTimer = setTimeout(() => {
-          if (adFrame === frame) settleAd('failed');
-        },adFrameWatchdogTimeoutMs);
+        return frame;
+      }
+
+      function askForAd() {
+        const frame = ensureAdFrame();
+        if (!frame) return false;
+        try {
+          frame.contentWindow?.postMessage({source:'akwam-ad-host',action:'show'},'*');
+        } catch (_) {}
+        return true;
+      }
+
+      function settleAd(outcome) {
+        if (outcome === 'ready' || outcome === 'loaded') {
+          const wasReady = adReady;
+          adSettled = true;
+          clearAdTimers();
+          consecutiveAdFailures = 0;
+          adReady = true;
+          setAdState('loaded','');
+          if (adActive && !wasReady) {
+            updateCountdown();
+            restartTicker();
+          }
+          return;
+        }
+        if (!adActive) return;
+        adSettled = true;
+        clearAdTimers();
+        consecutiveAdFailures++;
+        const retryDelaySeconds = Math.min(adBreakIntervalSeconds, 60 * 2 ** (consecutiveAdFailures - 1));
+        if (Number.isFinite(savedPosition)) nextAdBreakAt = savedPosition + retryDelaySeconds;
+        closeAdBreak();
       }
 
       function handleAdMessage(event) {
@@ -750,11 +758,11 @@ export const bootstrapScript = String.raw`(() => {
         const data = event.data;
         if (!data || data.source !== 'akwam-ad-frame') return;
         if (data.state === 'navigation') {
-          if (!adSettled) settleAd('ready');
+          if (!adSettled && adActive) settleAd('ready');
           adReturning = false;
           adNavigationActive = true;
           adNavigation.hidden = false;
-          updateCountdown();
+          if (adActive) updateCountdown();
         } else if (data.state === 'ready') {
           if (adReturning) {
             adReturning = false;
@@ -762,7 +770,7 @@ export const bootstrapScript = String.raw`(() => {
             adNavigation.hidden = true;
             adReady = true;
             setAdState('loaded','');
-            updateCountdown();
+            if (adActive) updateCountdown();
           } else {
             settleAd('ready');
           }
@@ -772,12 +780,14 @@ export const bootstrapScript = String.raw`(() => {
             adNavigationActive = true;
             adNavigation.hidden = false;
             setAdState('error','تعذر إعادة تحميل الإعلان. يمكنك متابعة الفيديو.');
-            updateCountdown();
+            if (adActive) updateCountdown();
           } else {
-            settleAd('failed');
+            // No creative to show: never hold playback on a blank slot.
+            adReady = false;
+            if (adActive) settleAd('failed');
           }
         } else if (data.state === 'boot') {
-          setAdState('loading',adReturning ? 'جارٍ العودة إلى الإعلان…' : 'جارٍ تحميل الإعلان…');
+          if (adActive) setAdState('loading',adReturning ? 'جارٍ العودة إلى الإعلان…' : 'جارٍ تحميل الإعلان…');
         }
       }
 
@@ -820,15 +830,13 @@ export const bootstrapScript = String.raw`(() => {
 
       function closeAdBreak() {
         clearAdTimers();
-        window.removeEventListener?.('message',handleAdMessage);
         adNavigationActive = false;
         adReturning = false;
         adNavigation.hidden = true;
-        adFrame.srcdoc = '';
-        adFrame.src = 'about:blank';
-        overlay.remove();
+        // Keep the iframe mounted and loaded; only the curtain goes away.
+        overlay.className = 'akwam-ad-break akwam-ad-idle';
         adActive = false;
-        adReady = false;
+        adSettled = false;
         if (openingAdPendingPlayback) {
           openingAdPendingPlayback = false;
           resumePlayback();
@@ -843,42 +851,40 @@ export const bootstrapScript = String.raw`(() => {
         resumePlayback();
       }
 
-      function openAdBreak(durationSeconds=adBreakDurationSeconds, mountInPlayer=false) {
+      function openAdBreak(durationSeconds=adBreakDurationSeconds) {
+        const firstLoad = !adFrame;
         adActive = true;
+        adSettled = false;
         adNavigationActive = false;
         adReturning = false;
+        adNavigation.hidden = true;
         savedPosition = Number.isFinite(video.currentTime) ? video.currentTime : 0;
         shouldResume = video.paused === false && !video.ended;
         if (shouldResume) video.pause();
         adDurationSeconds = Math.max(0,Math.floor(Number(durationSeconds) || 0));
         secondsRemaining = adDurationSeconds;
-        adReady = false;
-        updateCountdown();
-        if (mountInPlayer || document.fullscreenElement === player) {
-          player.appendChild(overlay);
-        } else if (player.classList.contains('akwam-immersive-player')) {
-          (document.body || document.documentElement).appendChild(overlay);
-        } else {
-          player.appendChild(overlay);
-        }
-        syncPlacement();
-        startAd();
-        restartTicker();
-      }
-
-      // Keep an active ad visually attached to the player. A fullscreen ad stays in
-      // the player subtree (the only subtree the browser renders in native
-      // fullscreen), while leaving fullscreen pulls it back inside the player so it
-      // can never stretch over the platform UI.
-      function syncPlacement() {
-        if (!adActive) return;
-        const nativeFullscreen = document.fullscreenElement === player;
-        const immersive = nativeFullscreen || player.classList.contains('akwam-immersive-player');
-        overlay.className = immersive ? 'akwam-ad-break akwam-ad-break-immersive' : 'akwam-ad-break';
-        if ((nativeFullscreen || !immersive) && overlay.parentElement !== player) {
+        overlay.className = 'akwam-ad-break';
+        if (overlay.parentElement !== player) {
           try { overlay.remove(); } catch (_) {}
           player.appendChild(overlay);
         }
+        syncPlacement();
+        setAdState(adReady ? 'loaded' : 'loading', adReady ? '' : 'جارٍ تحميل الإعلان…');
+        askForAd();
+        updateCountdown();
+        clearAdTimers();
+        adWatchdogTimer = setTimeout(() => {
+          if (adActive && !adReady) settleAd('failed');
+        }, firstLoad ? adFrameWatchdogTimeoutMs : adFrameProbeTimeoutMs);
+        restartTicker();
+      }
+
+      // Keep an active ad attached to the player subtree: that is the only subtree the
+      // browser renders during native fullscreen.
+      function syncPlacement() {
+        if (!adActive) return;
+        const immersive = document.fullscreenElement === player || player.classList.contains('akwam-immersive-player');
+        overlay.className = immersive ? 'akwam-ad-break akwam-ad-break-immersive' : 'akwam-ad-break';
       }
 
       // The fifteen-second preroll is shown once, before the episode itself starts, so
@@ -887,7 +893,7 @@ export const bootstrapScript = String.raw`(() => {
         if (openingAdShown || adActive) return false;
         openingAdShown = true;
         openingAdPendingPlayback = true;
-        openAdBreak(openingAdDurationSeconds, true);
+        openAdBreak(openingAdDurationSeconds);
         return true;
       }
 
@@ -961,6 +967,7 @@ export const bootstrapScript = String.raw`(() => {
         if (!adFrame || !adActive) return;
         adReturning = true;
         adNavigationActive = true;
+        adReady = false;
         adNavigation.hidden = false;
         setAdState('loading','جارٍ العودة إلى الإعلان…');
         const src = adFrameUrl();

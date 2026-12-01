@@ -281,6 +281,7 @@ const bootstrapScript = String.raw`(() => {
     const adBreakDurationSeconds = 45;
     const openingAdDurationSeconds = 15;
     const adFrameWatchdogTimeoutMs = 16000;
+    const adFrameProbeTimeoutMs = 6000;
     document.addEventListener('click', event => {
       const target = event.target?.nodeType === 1 ? event.target : event.target?.parentElement;
       const link = target?.closest?.('a[target="_blank"]');
@@ -409,6 +410,9 @@ const bootstrapScript = String.raw`(() => {
       '.akwam-ad-supported:not(.akwam-immersive-player){position:relative!important}' +
       '.akwam-ad-break{position:absolute!important;inset:0!important;z-index:2147483646!important;display:grid!important;place-items:center!important;overflow:hidden!important;background:radial-gradient(circle at 50% 35%,#1b2740,#07090f 68%)!important}' +
       '.akwam-ad-break-immersive{position:fixed!important;inset:0!important;z-index:2147483647!important}' +
+      // The slot is hidden instead of unmounted so the loaded Social Bar stays alive
+      // between breaks; unmounting the iframe would reload it and burn the network cap.
+      '.akwam-ad-break.akwam-ad-idle{opacity:0!important;visibility:hidden!important;pointer-events:none!important}' +
       '.akwam-ad-frame-shell{position:absolute!important;inset:0!important;overflow:hidden!important;border:0!important;border-radius:0!important;background:transparent!important;box-shadow:none!important}' +
       '.akwam-ad-frame{display:block!important;width:100%!important;height:100%!important;border:0!important;background:transparent!important}' +
       '.akwam-ad-state{position:absolute!important;inset:0!important;z-index:3!important;display:grid!important;place-content:center!important;gap:12px!important;padding:24px!important;color:#fff!important;background:#07090fe8!important;text-align:center!important;font:500 14px/1.5 system-ui,sans-serif!important}' +
@@ -595,7 +599,7 @@ const bootstrapScript = String.raw`(() => {
       player.classList.add('akwam-ad-supported');
 
       const overlay = document.createElement('div');
-      overlay.className = 'akwam-ad-break';
+      overlay.className = 'akwam-ad-break akwam-ad-idle';
       overlay.setAttribute('role','region');
       overlay.setAttribute('aria-label','إعلان');
 
@@ -662,8 +666,6 @@ const bootstrapScript = String.raw`(() => {
       let adNavigationActive = false;
       let adReturning = false;
 
-      const directAdUrl = 'https://asiafilm.org/4/397db7f27bcb1e058e7ac9ba2a034a28';
-
       function clearAdTimers() {
         if (adWatchdogTimer !== null) clearTimeout(adWatchdogTimer);
         adWatchdogTimer = null;
@@ -686,12 +688,13 @@ const bootstrapScript = String.raw`(() => {
         return frame;
       }
 
-      // The worker keeps this outer frame on its own origin, then places only a
-      // frame-safe Direct Link inside it with the Social Bar layered above it.
+      // The worker serves one persistent Social Bar slot. It is loaded a single time
+      // per episode: Adsterra caps the same visitor after the first impressions, so
+      // tearing the frame down after every break both wastes that cap and leaves the
+      // next break with nothing to show.
       function adFrameUrl() {
         try {
           const url = new URL('/__bridge/ad-frame', workerOrigin);
-          url.searchParams.set('u', directAdUrl);
           if (adFrameParentOrigin) url.searchParams.set('p', adFrameParentOrigin);
           return url.href;
         } catch (_) {
@@ -699,50 +702,55 @@ const bootstrapScript = String.raw`(() => {
         }
       }
 
-      function settleAd(outcome) {
-        if (adSettled) return;
-        adSettled = true;
-        clearAdTimers();
-        if (outcome === 'ready' || outcome === 'loaded') {
-          consecutiveAdFailures = 0;
-          adReady = true;
-          setAdState('loaded','');
-          updateCountdown();
-          restartTicker();
-        } else {
-          consecutiveAdFailures++;
-          const retryDelaySeconds = Math.min(adBreakIntervalSeconds, 60 * 2 ** (consecutiveAdFailures - 1));
-          if (Number.isFinite(savedPosition)) nextAdBreakAt = savedPosition + retryDelaySeconds;
-          closeAdBreak();
-        }
-      }
-
-      function startAd() {
-        clearAdTimers();
-        adSettled = false;
-        adNavigationActive = false;
-        adReturning = false;
-        adNavigation.hidden = true;
-        if (adFrame) adFrame.remove();
-        adFrame = makeAdFrame('allow-scripts allow-same-origin allow-forms');
-        const frame = adFrame;
-        setAdState('loading','جارٍ تحميل الإعلان…');
+      function ensureAdFrame() {
+        if (adFrame) return adFrame;
+        const src = adFrameUrl();
+        if (!src) return null;
+        const frame = makeAdFrame('allow-scripts allow-same-origin allow-forms');
+        adFrame = frame;
         window.removeEventListener?.('message',handleAdMessage);
         window.addEventListener('message',handleAdMessage);
         frame.addEventListener('error',() => {
-          if (adFrame === frame) settleAd('failed');
+          if (adFrame === frame) {
+            adReady = false;
+            if (adActive) settleAd('failed');
+          }
         });
-        const src = adFrameUrl();
-        if (!src) {
-          settleAd('failed');
-          return;
-        }
         frame.src = src;
         adFrameShell.insertBefore(frame,adState);
-        // A frame that never fires load (or a shell that never fills) must not hold playback.
-        adWatchdogTimer = setTimeout(() => {
-          if (adFrame === frame) settleAd('failed');
-        },adFrameWatchdogTimeoutMs);
+        return frame;
+      }
+
+      function askForAd() {
+        const frame = ensureAdFrame();
+        if (!frame) return false;
+        try {
+          frame.contentWindow?.postMessage({source:'akwam-ad-host',action:'show'},'*');
+        } catch (_) {}
+        return true;
+      }
+
+      function settleAd(outcome) {
+        if (outcome === 'ready' || outcome === 'loaded') {
+          const wasReady = adReady;
+          adSettled = true;
+          clearAdTimers();
+          consecutiveAdFailures = 0;
+          adReady = true;
+          setAdState('loaded','');
+          if (adActive && !wasReady) {
+            updateCountdown();
+            restartTicker();
+          }
+          return;
+        }
+        if (!adActive) return;
+        adSettled = true;
+        clearAdTimers();
+        consecutiveAdFailures++;
+        const retryDelaySeconds = Math.min(adBreakIntervalSeconds, 60 * 2 ** (consecutiveAdFailures - 1));
+        if (Number.isFinite(savedPosition)) nextAdBreakAt = savedPosition + retryDelaySeconds;
+        closeAdBreak();
       }
 
       function handleAdMessage(event) {
@@ -750,11 +758,11 @@ const bootstrapScript = String.raw`(() => {
         const data = event.data;
         if (!data || data.source !== 'akwam-ad-frame') return;
         if (data.state === 'navigation') {
-          if (!adSettled) settleAd('ready');
+          if (!adSettled && adActive) settleAd('ready');
           adReturning = false;
           adNavigationActive = true;
           adNavigation.hidden = false;
-          updateCountdown();
+          if (adActive) updateCountdown();
         } else if (data.state === 'ready') {
           if (adReturning) {
             adReturning = false;
@@ -762,7 +770,7 @@ const bootstrapScript = String.raw`(() => {
             adNavigation.hidden = true;
             adReady = true;
             setAdState('loaded','');
-            updateCountdown();
+            if (adActive) updateCountdown();
           } else {
             settleAd('ready');
           }
@@ -772,12 +780,14 @@ const bootstrapScript = String.raw`(() => {
             adNavigationActive = true;
             adNavigation.hidden = false;
             setAdState('error','تعذر إعادة تحميل الإعلان. يمكنك متابعة الفيديو.');
-            updateCountdown();
+            if (adActive) updateCountdown();
           } else {
-            settleAd('failed');
+            // No creative to show: never hold playback on a blank slot.
+            adReady = false;
+            if (adActive) settleAd('failed');
           }
         } else if (data.state === 'boot') {
-          setAdState('loading',adReturning ? 'جارٍ العودة إلى الإعلان…' : 'جارٍ تحميل الإعلان…');
+          if (adActive) setAdState('loading',adReturning ? 'جارٍ العودة إلى الإعلان…' : 'جارٍ تحميل الإعلان…');
         }
       }
 
@@ -820,15 +830,13 @@ const bootstrapScript = String.raw`(() => {
 
       function closeAdBreak() {
         clearAdTimers();
-        window.removeEventListener?.('message',handleAdMessage);
         adNavigationActive = false;
         adReturning = false;
         adNavigation.hidden = true;
-        adFrame.srcdoc = '';
-        adFrame.src = 'about:blank';
-        overlay.remove();
+        // Keep the iframe mounted and loaded; only the curtain goes away.
+        overlay.className = 'akwam-ad-break akwam-ad-idle';
         adActive = false;
-        adReady = false;
+        adSettled = false;
         if (openingAdPendingPlayback) {
           openingAdPendingPlayback = false;
           resumePlayback();
@@ -843,42 +851,40 @@ const bootstrapScript = String.raw`(() => {
         resumePlayback();
       }
 
-      function openAdBreak(durationSeconds=adBreakDurationSeconds, mountInPlayer=false) {
+      function openAdBreak(durationSeconds=adBreakDurationSeconds) {
+        const firstLoad = !adFrame;
         adActive = true;
+        adSettled = false;
         adNavigationActive = false;
         adReturning = false;
+        adNavigation.hidden = true;
         savedPosition = Number.isFinite(video.currentTime) ? video.currentTime : 0;
         shouldResume = video.paused === false && !video.ended;
         if (shouldResume) video.pause();
         adDurationSeconds = Math.max(0,Math.floor(Number(durationSeconds) || 0));
         secondsRemaining = adDurationSeconds;
-        adReady = false;
-        updateCountdown();
-        if (mountInPlayer || document.fullscreenElement === player) {
-          player.appendChild(overlay);
-        } else if (player.classList.contains('akwam-immersive-player')) {
-          (document.body || document.documentElement).appendChild(overlay);
-        } else {
-          player.appendChild(overlay);
-        }
-        syncPlacement();
-        startAd();
-        restartTicker();
-      }
-
-      // Keep an active ad visually attached to the player. A fullscreen ad stays in
-      // the player subtree (the only subtree the browser renders in native
-      // fullscreen), while leaving fullscreen pulls it back inside the player so it
-      // can never stretch over the platform UI.
-      function syncPlacement() {
-        if (!adActive) return;
-        const nativeFullscreen = document.fullscreenElement === player;
-        const immersive = nativeFullscreen || player.classList.contains('akwam-immersive-player');
-        overlay.className = immersive ? 'akwam-ad-break akwam-ad-break-immersive' : 'akwam-ad-break';
-        if ((nativeFullscreen || !immersive) && overlay.parentElement !== player) {
+        overlay.className = 'akwam-ad-break';
+        if (overlay.parentElement !== player) {
           try { overlay.remove(); } catch (_) {}
           player.appendChild(overlay);
         }
+        syncPlacement();
+        setAdState(adReady ? 'loaded' : 'loading', adReady ? '' : 'جارٍ تحميل الإعلان…');
+        askForAd();
+        updateCountdown();
+        clearAdTimers();
+        adWatchdogTimer = setTimeout(() => {
+          if (adActive && !adReady) settleAd('failed');
+        }, firstLoad ? adFrameWatchdogTimeoutMs : adFrameProbeTimeoutMs);
+        restartTicker();
+      }
+
+      // Keep an active ad attached to the player subtree: that is the only subtree the
+      // browser renders during native fullscreen.
+      function syncPlacement() {
+        if (!adActive) return;
+        const immersive = document.fullscreenElement === player || player.classList.contains('akwam-immersive-player');
+        overlay.className = immersive ? 'akwam-ad-break akwam-ad-break-immersive' : 'akwam-ad-break';
       }
 
       // The fifteen-second preroll is shown once, before the episode itself starts, so
@@ -887,7 +893,7 @@ const bootstrapScript = String.raw`(() => {
         if (openingAdShown || adActive) return false;
         openingAdShown = true;
         openingAdPendingPlayback = true;
-        openAdBreak(openingAdDurationSeconds, true);
+        openAdBreak(openingAdDurationSeconds);
         return true;
       }
 
@@ -961,6 +967,7 @@ const bootstrapScript = String.raw`(() => {
         if (!adFrame || !adActive) return;
         adReturning = true;
         adNavigationActive = true;
+        adReady = false;
         adNavigation.hidden = false;
         setAdState('loading','جارٍ العودة إلى الإعلان…');
         const src = adFrameUrl();
@@ -1912,11 +1919,7 @@ const MAX_BATCH_CHARS = 9000;
 const MAX_BODY_BYTES = 32768;
 const EPISODE_CATEGORIES = [['turkish','32'],['indian','31'],['korean','33'],['foreign','30']];
 const AD_FRAME_PATH = '/__bridge/ad-frame';
-const AD_FRAME_HOSTS = 'asiafilm.org';
 const AD_SOCIAL_BAR_URL = 'https://bancadeltempoidea.org/14/8a3f583cff4b21baa241982099a374f0';
-const AD_PROBE_USER_AGENT = 'Mozilla/5.0 (Linux; Android 13; SM-S901B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36';
-const AD_PROBE_TIMEOUT_MS = 1200;
-const AD_FRAME_READY_TIMEOUT_MS = 15000;
 let episodeUpdatesCache = null;
 
 const worker = {
@@ -2135,15 +2138,10 @@ async function handleAdFrame(request, env, url) {
   }
   const parentParam = url.searchParams.get('p') || '';
   const parentOrigin = allowedParents(env).has(parentParam) ? parentParam : '';
-  const direct = adFrameTarget(url.searchParams.get('u') || '', env);
-  const baseHeaders = adFrameHeaders(url.origin, parentOrigin);
-  baseHeaders.set('X-Robots-Tag','noindex');
-  // Keep the worker shell as the outer frame so the safe Direct Link and Social Bar
-  // can share one slot. Never embed a landing page that fails the framing probe.
-  const frameSafeDirect = request.method === 'GET' && direct &&
-    String(env.AD_FRAME_EMBED || '') === '1' && await isFrameSafe(direct) ? direct : '';
-  baseHeaders.set('Content-Type','text/html; charset=utf-8');
-  return new Response(request.method === 'HEAD' ? null : socialBarShellHtml(frameSafeDirect), {status:200, headers:baseHeaders});
+  const headers = adFrameHeaders(url.origin, parentOrigin);
+  headers.set('X-Robots-Tag','noindex');
+  headers.set('Content-Type','text/html; charset=utf-8');
+  return new Response(request.method === 'HEAD' ? null : socialBarShellHtml(), {status:200, headers});
 }
 
 function adFrameHeaders(origin, parentOrigin) {
@@ -2155,78 +2153,17 @@ function adFrameHeaders(origin, parentOrigin) {
   });
 }
 
-function adFrameTarget(raw, env) {
-  if (!raw) return '';
-  let target;
-  try { target = new URL(raw); }
-  catch (_) { return ''; }
-  if (target.protocol !== 'https:') return '';
-  const hosts = String(env.AD_FRAME_HOSTS || AD_FRAME_HOSTS).split(',').map(host => host.trim().toLowerCase()).filter(Boolean);
-  return hosts.includes(target.hostname.toLowerCase()) ? target.href : '';
-}
-
-// A Direct Link only earns a slot when the landing document can be framed and is a
-// real page. The probe follows redirects, so an advertiser page that forbids framing
-// (X-Frame-Options or frame-ancestors) is rejected before the browser ever shows the
-// "refused to connect" screen. A document that immediately re-navigates itself is a
-// redirect, not a creative, so it is rejected too; ordinary ad markup that merely
-// mentions location is allowed through.
-async function isFrameSafe(target) {
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), AD_PROBE_TIMEOUT_MS);
-  try {
-    const response = await fetch(target, {
-      redirect:'follow',
-      signal:controller.signal,
-      headers:{
-        'user-agent':AD_PROBE_USER_AGENT,
-        accept:'text/html,application/xhtml+xml',
-        'accept-language':'ar,en;q=0.8',
-        'sec-fetch-dest':'iframe',
-        'sec-fetch-mode':'navigate',
-        'sec-fetch-site':'cross-site'
-      }
-    });
-    if (!response.ok) return false;
-    if (!(response.headers.get('content-type') || '').includes('text/html')) return false;
-    if (!allowsFraming(response.headers)) return false;
-    const html = (await response.text()).slice(0, 60000);
-    if (html.trim().length < 120) return false;
-    // Redirect/Direct Link creatives that instantly hand the frame to an advertiser
-    // domain are the exact case that paints the blocked-page screen, so they are not
-    // slot-safe. Only an unconditional meta refresh counts as such a redirect.
-    if (/<meta[^>]+http-equiv=["']?refresh/i.test(html)) return false;
-    return true;
-  } catch (_) {
-    return false;
-  } finally {
-    clearTimeout(timeout);
-  }
-}
-
-function allowsFraming(headers) {
-  const xFrameOptions = String(headers.get('x-frame-options') || '').toLowerCase();
-  if (xFrameOptions.includes('allowall')) return true;
-  if (xFrameOptions.includes('deny') || xFrameOptions.includes('sameorigin')) return false;
-  const csp = String(headers.get('content-security-policy') || '').toLowerCase();
-  const match = csp.match(/frame-ancestors([^;]*)/);
-  if (!match) return true;
-  const tokens = match[1].trim().split(/\s+/).filter(Boolean);
-  if (!tokens.length) return true;
-  if (tokens.includes('*')) return true;
-  return false;
-}
-
-function socialBarShellHtml(directUrl='') {
-  const directFrame = directUrl
-    ? '<iframe id="akwam-direct-link" title="إعلان ممول" src="' + escapeHtmlAttribute(directUrl) + '" loading="eager" referrerpolicy="strict-origin-when-cross-origin" sandbox="allow-scripts allow-same-origin allow-forms"></iframe>'
-    : '';
+// The ad slot is a single Social Bar surface. Adsterra's Direct Link is a redirect
+// landing page, not a creative: embedding it painted a blank or "refused to connect"
+// frame whenever the advertiser blocked or capped the request. The Social Bar script
+// is loaded once and kept watching for its creative for as long as the player keeps
+// the slot alive, so later ad breaks reuse the same loaded instance instead of
+// reloading it and burning the network's per-visitor cap.
+function socialBarShellHtml() {
   return '<!doctype html><html lang="ar" dir="ltr"><head><meta charset="utf-8">' +
     '<meta name="viewport" content="width=device-width,initial-scale=1">' +
     '<meta name="robots" content="noindex">' +
     '<style>html,body{margin:0;padding:0;width:100%;height:100%;overflow:hidden;background:transparent}' +
-    '#akwam-direct-slot{position:absolute;inset:0;z-index:0;overflow:hidden;background:transparent}' +
-    '#akwam-direct-link{position:absolute;inset:0;display:block;width:100%;height:100%;border:0;background:transparent}' +
     '#akwam-sb-slot{position:fixed;top:50%;left:50%;right:auto;z-index:2147483646;transform:translate(-50%,-50%);display:grid;place-items:center;width:min(320px,calc(100vw - 24px));max-height:min(44vh,320px);padding:0;box-sizing:border-box;background:transparent;pointer-events:auto;animation:akwam-social-bar-enter .42s cubic-bezier(.2,.8,.2,1) both}' +
     '#akwam-sb-slot iframe,#akwam-sb-slot div,[id^="container-"]{box-sizing:border-box!important;max-width:min(320px,calc(100vw - 24px))!important;max-height:min(44vh,320px)!important}' +
     '#akwam-sb-slot [id^="container-"],body>[id^="container-"]{position:fixed!important;top:50%!important;left:50%!important;right:auto!important;bottom:auto!important;transform:translate(-50%,-50%)!important;z-index:2147483646!important;width:min(320px,calc(100vw - 24px))!important}' +
@@ -2234,34 +2171,25 @@ function socialBarShellHtml(directUrl='') {
     '@keyframes akwam-social-bar-enter{from{translate:100vw 0;opacity:0}to{translate:0 0;opacity:1}}' +
     '@media(prefers-reduced-motion:reduce){#akwam-sb-slot,body>[id^="container-"]{animation:none!important;translate:none!important}}' +
     '@media(max-width:600px){#akwam-sb-slot{width:calc(100vw - 16px);max-height:40vh}#akwam-sb-slot [id^="container-"],body>[id^="container-"]{left:50%!important;right:auto!important;width:calc(100vw - 16px)!important;max-height:40vh!important}}' +
-    '</style></head><body><div id="akwam-direct-slot">' + directFrame + '</div><div id="akwam-sb-slot"></div><script>(function(){' +
-    'var settled=false,ready=false,timer=null,poll=null,trustedClick=false,navigationStarted=false;' +
+    '</style></head><body><div id="akwam-sb-slot"></div><script>(function(){' +
+    'var visible=false,loading=false,watchdog=null,poll=null,trustedClick=false,navigationStarted=false;' +
     'function post(state){try{parent.postMessage({source:"akwam-ad-frame",state:state},"*")}catch(_){}}' +
     'function navigate(url){if(!trustedClick)return false;var target;try{target=new URL(String(url),location.href)}catch(_){return false}if(target.protocol!=="https:")return false;if(navigationStarted)return true;navigationStarted=true;post("navigation");try{location.assign(target.href);return true}catch(_){navigationStarted=false;return false}}' +
     'window.open=function(url){return navigate(url)?window:null};' +
     'document.addEventListener("click",function(event){if(event.isTrusted)trustedClick=true;setTimeout(function(){trustedClick=false},0)},true);' +
     'document.addEventListener("click",function(event){if(!event.isTrusted)return;var node=event.target&&event.target.nodeType===1?event.target:event.target&&event.target.parentElement;var anchor=node&&node.closest?node.closest("a[href]"):null;if(!anchor)return;var href=anchor.getAttribute("href")||"";if(!href||/^\\s*(?:#|javascript:|data:|mailto:|tel:)/i.test(href))return;if(navigate(anchor.href))event.preventDefault()},false);' +
-    'function stop(){if(timer){clearTimeout(timer);timer=null}if(poll){clearInterval(poll);poll=null}}' +
-    'function finish(state){if(settled)return;settled=true;stop();post(state)}' +
-    'function check(){if(settled)return;var el=document.querySelector("iframe[id^=\\"container-\\"],div[id^=\\"container-\\"],#akwam-sb-slot>*");if(!el)return;' +
-    'var box=el.getBoundingClientRect();if(box.width>=60&&box.height>=24){ready=true;settled=true;stop();post("ready")}}' +
-    'var direct=document.getElementById("akwam-direct-link");if(direct){direct.addEventListener("load",function(){finish("ready")});window.addEventListener("load",function(){finish("ready")},{once:true})}' +
-    'post("boot");' +
-    'try{new MutationObserver(check).observe(document.body,{childList:true,subtree:true})}catch(_){}' +
-    'timer=setTimeout(function(){if(!ready)finish("empty")},' + AD_FRAME_READY_TIMEOUT_MS + ');' +
-    'poll=setInterval(check,1000);' +
-    'var script=document.createElement("script");script.async=true;script.setAttribute("data-cfasync","false");' +
+    'function creative(){var slot=document.getElementById("akwam-sb-slot");var el=slot&&slot.firstElementChild;if(!el)el=document.querySelector("iframe[id^=\\"container-\\"],div[id^=\\"container-\\"]");if(!el||!el.getBoundingClientRect)return null;var box=el.getBoundingClientRect();if(box.width<60||box.height<24)return null;try{var style=window.getComputedStyle(el);if(style.display==="none"||style.visibility==="hidden"||Number(style.opacity)===0)return null}catch(_){}return el}' +
+    'function check(){var now=Boolean(creative());if(now===visible)return;visible=now;post(now?"ready":"empty")}' +
+    'function startWatching(){if(poll)return;try{new MutationObserver(check).observe(document.body||document.documentElement,{childList:true,subtree:true,attributes:true,attributeFilter:["style","class","hidden"]})}catch(_){}poll=setInterval(check,1000)}' +
+    'function loadScript(){if(loading)return;loading=true;var script=document.createElement("script");script.async=true;script.setAttribute("data-cfasync","false");' +
     'script.src="' + AD_SOCIAL_BAR_URL + '";' +
-    'script.onload=function(){setTimeout(check,500)};' +
-    'script.onerror=function(){if(!direct)finish("error")};' +
+    'script.onload=function(){setTimeout(check,300)};' +
+    'script.onerror=function(){if(!visible)post("error")};' +
     '(document.body||document.documentElement).appendChild(script);' +
+    'watchdog=setTimeout(function(){if(!visible)post("empty")},10000)}' +
+    'window.addEventListener("message",function(event){if(event.source!==parent)return;var data=event.data;if(!data||data.source!=="akwam-ad-host")return;if(data.action!=="show")return;startWatching();loadScript();setTimeout(check,50);check()});' +
+    'post("boot");startWatching();loadScript();' +
     '})();</script></body></html>';
-}
-
-function escapeHtmlAttribute(value) {
-  return String(value).replace(/[&<>"']/g, character => ({
-    '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'
-  })[character]);
 }
 
 async function proxyAkwam(request, env, url) {

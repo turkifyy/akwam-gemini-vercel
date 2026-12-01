@@ -360,7 +360,8 @@ function clickSeriesPoster(page) {
 }
 
 function getAdBreak(page) {
-  return [...page.body.children,...page.player.children].find(element => element.className.includes('akwam-ad-break'));
+  return [...page.body.children,...page.player.children]
+    .find(element => element.className.includes('akwam-ad-break') && !element.className.includes('akwam-ad-idle'));
 }
 
 function tickAd(page) {
@@ -669,7 +670,7 @@ test('fullscreen ad pauses at the exact position and resumes after forty-five se
   assert.equal(overlay.children.length, 2);
   assert.equal(adFrame.tagName, 'iframe');
   assert.equal(adFrame.className, 'akwam-ad-frame');
-  assert.equal(adFrame.src, 'https://worker.example/__bridge/ad-frame?u=https%3A%2F%2Fasiafilm.org%2F4%2F397db7f27bcb1e058e7ac9ba2a034a28&p=https%3A%2F%2Fparent.example');
+  assert.equal(adFrame.src, 'https://worker.example/__bridge/ad-frame?p=https%3A%2F%2Fparent.example');
   assert.equal(adFrame.attributes.title, 'إعلان ممول');
   assert.equal(adFrame.attributes.loading, 'eager');
   assert.equal(adFrame.attributes.sandbox, 'allow-scripts allow-same-origin allow-forms');
@@ -683,18 +684,18 @@ test('fullscreen ad pauses at the exact position and resumes after forty-five se
   assert.deepEqual(adNavigation.children.map(button => button.textContent), ['العودة للإعلان','متابعة الفيديو']);
   assert.equal(adState.attributes.role, 'status');
   assert.equal(adState.attributes['aria-live'], 'polite');
-  assert.equal(adState.hidden, false);
-  assert.equal(adState.attributes['data-state'], 'loading');
-  assert.match(countdown.textContent, /جارٍ تحميل الإعلان/);
+  assert.equal(adState.hidden, true);
+  assert.equal(adState.attributes['data-state'], 'loaded');
+  assert.match(countdown.textContent, /45 ثوانٍ$/);
   assert.equal(adProgress.attributes.role, 'progressbar');
   assert.equal(adProgress.attributes['aria-label'], 'تقدم الإعلان');
   assert.equal(adProgress.attributes['aria-valuenow'], '0');
-  assert.equal(adProgressFill.style.width, '0%');
+  assert.equal(adProgressFill.style.width, '0.0%');
   assert.equal(page.video.paused, true);
   assert.equal(page.video.pauseCalls, 1);
   assert.equal(page.player.classList.contains('akwam-immersive-player'), true);
-  assert.equal(page.body.children.includes(overlay), true);
-  assert.equal(page.player.children.includes(overlay), false);
+  assert.equal(page.player.children.includes(overlay), true);
+  assert.equal(page.body.children.includes(overlay), false);
   assert.equal(overlay.className, 'akwam-ad-break akwam-ad-break-immersive');
   page.windowListeners.get('message').at(-1)({
     source:adFrame.contentWindow,
@@ -712,14 +713,14 @@ test('fullscreen ad pauses at the exact position and resumes after forty-five se
   assert.match(playerStyles, /\.akwam-ad-state\[hidden\]\{display:none!important\}/);
 
   for (let second = 0; second < 44; second++) tick();
-  assert.ok(page.body.children.includes(overlay));
+  assert.ok(page.player.children.includes(overlay));
   assert.match(countdown.textContent, /1 ثوانٍ$/);
   assert.equal(adProgress.attributes['aria-valuenow'], '98');
   assert.equal(adProgressFill.style.width, '97.8%');
   tick();
 
   assert.equal(page.body.children.includes(overlay), false);
-  assert.equal(adFrame.src, 'about:blank');
+  assert.match(adFrame.src, /\/__bridge\/ad-frame\?/);
   assert.equal(page.video.currentTime, 600.375);
   assert.equal(page.video.paused, false);
   assert.equal(page.video.playCalls, 2);
@@ -770,7 +771,7 @@ test('the advertiser stays in the player until the viewer resumes playback', () 
   message({state:'navigation'});
   continueButton.dispatch('click');
   assert.equal(getAdBreak(page),undefined);
-  assert.equal(frame.src,'about:blank');
+  assert.match(frame.src,/\/__bridge\/ad-frame\?/);
   assert.equal(page.video.paused,false);
 });
 
@@ -791,8 +792,8 @@ test('the ad slot uses the worker endpoint and the Social Bar shell drives its s
   const frameShell = overlay.children[0];
   const state = frameShell.children.find(element => element.className === 'akwam-ad-state');
   const adFrame = frameShell.children.find(element => element.tagName === 'iframe');
-  assert.match(adFrame.src, /^https:\/\/worker\.example\/__bridge\/ad-frame\?u=/);
-  assert.match(adFrame.src, /asiafilm\.org/);
+  assert.match(adFrame.src, /^https:\/\/worker\.example\/__bridge\/ad-frame\?p=/);
+  assert.doesNotMatch(adFrame.src, /asiafilm\.org/);
   assert.equal(adFrame.attributes.sandbox, 'allow-scripts allow-same-origin allow-forms');
   assert.doesNotMatch(adFrame.src, /bancadeltempoidea/);
 
@@ -1189,7 +1190,7 @@ test('exiting fullscreen during a mid-roll ad keeps it inside the player', () =>
   dispatchVideoEvent(page,'seeked');
   const overlay = getAdBreak(page);
   assert.ok(overlay);
-  assert.equal(page.body.children.includes(overlay), true);
+  assert.equal(page.player.children.includes(overlay), true);
   assert.equal(overlay.className, 'akwam-ad-break akwam-ad-break-immersive');
 
   clickFullscreen(page);
