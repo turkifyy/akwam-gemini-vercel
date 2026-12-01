@@ -1047,6 +1047,7 @@ export const bootstrapScript = String.raw`(() => {
           '.akwam-player-center{position:absolute;inset:0;display:grid;place-items:center;pointer-events:none}' +
           '.akwam-custom-player .akwam-player-button{width:40px!important;height:40px!important;display:grid;place-items:center;padding:0;border:0;border-radius:50%;background:transparent;color:inherit;cursor:pointer;pointer-events:auto;transition:background .15s ease,transform .15s ease}' +
           '.akwam-custom-player .akwam-player-button:hover{background:#ffffff22;transform:scale(1.06)}' +
+          '.akwam-custom-player .akwam-player-button:focus{outline:none}' +
           '.akwam-custom-player .akwam-player-button:focus-visible{outline:2px solid #d5f287;outline-offset:3px}' +
           '.akwam-custom-player .akwam-player-button svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}' +
           '.akwam-custom-player .akwam-player-button[disabled]{opacity:.32!important;cursor:default;pointer-events:none}' +
