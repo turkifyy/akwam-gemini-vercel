@@ -8,6 +8,7 @@ head_sampling_rate = 1
 
 [vars]
 UPSTREAM_HOST = "akwam.ss"
+AD_DIRECT_LINK_URL = "https://asiafilm.org/4/397db7f27bcb1e058e7ac9ba2a034a28"
 GEMINI_MODEL = "gemini-3.5-flash-lite"
 ALLOWED_PARENT_ORIGINS = "https://turkifyseries.vercel.app,https://akwam-gemini-vercel.vercel.app"
 
