@@ -1630,6 +1630,12 @@ test('the ten-second buttons seek both ways and clamp at the episode edges', () 
   const forward = page.player.querySelector('.akwam-player-forward-10');
   assert.ok(back);
   assert.ok(forward);
+  const cluster = page.player.querySelector('.akwam-player-cluster');
+  assert.ok(cluster);
+  assert.equal(cluster.children.includes(back), true);
+  assert.equal(cluster.children.includes(forward), true);
+  assert.equal(cluster.children.includes(page.player.querySelector('.akwam-player-center-button')), true);
+  assert.equal(page.player.querySelector('.akwam-player-row').children.includes(back), false);
   assert.equal(back.attributes['aria-label'], 'رجوع 10 ثوانٍ');
   assert.equal(forward.attributes['aria-label'], 'تقديم 10 ثوانٍ');
 
@@ -1664,7 +1670,7 @@ test('the play button pauses playback and keeps its label in sync', () => {
   const page = runWatchPage(1);
   const play = page.player.querySelector('.akwam-player-play');
   page.video.paused = false;
-  play.dispatch('click');
+  play.dispatch('click',{stopPropagation() {}});
   assert.equal(page.video.paused, true);
   assert.equal(play.attributes['aria-label'], 'تشغيل');
   page.video.paused = false;
@@ -1678,8 +1684,12 @@ test('next and previous episode buttons follow the page neighbour links', () => 
   const page = runWatchPage(1, undefined, {nextEpisodeUrl,previousEpisodeUrl});
   const previous = page.player.querySelector('.akwam-player-previous-episode');
   const next = page.player.querySelector('.akwam-player-next-episode');
+  const cluster = page.player.querySelector('.akwam-player-cluster');
   assert.ok(previous);
   assert.ok(next);
+  assert.equal(cluster.children.includes(previous), true);
+  assert.equal(cluster.children.includes(next), true);
+  assert.equal(page.player.querySelector('.akwam-player-row').children.includes(next), false);
   assert.equal(previous.disabled, false);
   assert.equal(next.disabled, false);
 
@@ -1715,4 +1725,18 @@ test('keyboard shortcuts mirror the transport buttons', () => {
   assert.equal(page.video.currentTime, 110);
   press('N', {shiftKey:true});
   assert.deepEqual(page.navigation, ['https://worker.example/site/en/watch/181288/102399/show/episode-11']);
+});
+
+test('the centre cluster fades out while playing and returns on pause', () => {
+  const page = runWatchPage(1);
+  assert.equal(page.player.classList.contains('akwam-controls-hidden'), false);
+  page.video.paused = false;
+  dispatchVideoEvent(page, 'play');
+  assert.equal(page.player.classList.contains('akwam-controls-hidden'), false);
+  const hideTimer = page.timers.find(timer => timer.delay === 2800);
+  assert.ok(hideTimer, 'a hide timer is scheduled once playback starts');
+  hideTimer.callback();
+  assert.equal(page.player.classList.contains('akwam-controls-hidden'), true);
+  page.video.pause();
+  assert.equal(page.player.classList.contains('akwam-controls-hidden'), false);
 });
