@@ -1044,7 +1044,8 @@ export const bootstrapScript = String.raw`(() => {
           '.akwam-custom-player:not(.akwam-immersive-player){position:relative!important}' +
           '.akwam-custom-player .akwam-player-ui{position:absolute;inset:0;z-index:20;color:#fff;font:500 14px/1.4 system-ui,sans-serif;direction:rtl;pointer-events:none}' +
           '.akwam-player-title{position:absolute;top:0;left:0;right:0;padding:16px 20px 34px;background:linear-gradient(#000b,transparent);font-size:15px;font-weight:700;text-align:right;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}' +
-          '.akwam-player-center{position:absolute;inset:0;display:grid;place-items:center;pointer-events:none}' +
+          '.akwam-player-center{position:absolute;inset:0;z-index:2;display:flex;align-items:center;justify-content:center;pointer-events:none}' +
+          '.akwam-player-cluster{display:flex;align-items:center;justify-content:center;gap:12px;direction:ltr;pointer-events:none;transition:opacity .22s ease}' +
           '.akwam-custom-player .akwam-player-button{width:40px!important;height:40px!important;display:grid;place-items:center;padding:0;border:0;border-radius:50%;background:transparent;color:inherit;cursor:pointer;pointer-events:auto;transition:background .15s ease,transform .15s ease}' +
           '.akwam-custom-player .akwam-player-button:hover{background:#ffffff22;transform:scale(1.06)}' +
           '.akwam-custom-player .akwam-player-button:focus{outline:none}' +
@@ -1059,6 +1060,10 @@ export const bootstrapScript = String.raw`(() => {
           '.akwam-player-flash.is-visible{opacity:1;transform:translate(-50%,-50%) scale(1)}' +
           '.akwam-player-flash svg{width:30px;height:30px;margin-top:12px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}' +
           '.akwam-player-flash span{font-size:10px;font-weight:600;margin-bottom:12px;white-space:nowrap}' +
+          '.akwam-player-center .akwam-player-button{background:#0a0f0ad6;border:1px solid #ffffff2e;box-shadow:0 8px 22px #0007;backdrop-filter:blur(6px)}' +
+          '.akwam-player-center .akwam-player-button:hover{background:#ffffff26}' +
+          '.akwam-player-center .akwam-player-center-button{background:#d5f287;border:0;color:#11150f}' +
+          '.akwam-player-center .akwam-player-center-button:hover{background:#e3ffa0}' +
           '.akwam-custom-player .akwam-player-center-button{width:76px!important;height:76px!important;background:#d5f287;color:#11150f;box-shadow:0 8px 32px #0008}' +
           '.akwam-custom-player .akwam-player-center-button:hover{background:#e3ffa0}' +
           '.akwam-custom-player .akwam-player-center-button svg{width:32px;height:32px}' +
@@ -1077,8 +1082,9 @@ export const bootstrapScript = String.raw`(() => {
           '.akwam-player-settings-title{margin:0 0 8px;color:#d5f287;font-size:13px;font-weight:700}' +
           '.akwam-player-setting{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:6px 0;color:#fff;font-size:13px}' +
           '.akwam-player-setting select{max-width:132px;padding:7px 9px;border:1px solid #ffffff24;border-radius:7px;background:#22271f;color:#fff;font:inherit;direction:ltr}' +
-          '.akwam-custom-player.akwam-controls-hidden .akwam-player-controls,.akwam-custom-player.akwam-controls-hidden .akwam-player-title{opacity:0;pointer-events:none}' +
-          '@media(max-width:600px){.akwam-player-controls{gap:6px;padding:24px 10px calc(8px + env(safe-area-inset-bottom))}.akwam-player-row{gap:2px;min-height:36px}.akwam-custom-player .akwam-player-button{width:34px!important;height:34px!important}.akwam-custom-player .akwam-player-button svg{width:19px;height:19px}.akwam-custom-player .akwam-player-skip{min-width:38px!important;padding:0 4px!important}.akwam-custom-player .akwam-player-skip svg{width:15px;height:15px}.akwam-custom-player .akwam-skip-amount{font-size:9px}.akwam-player-time{min-width:58px;font-size:10px}.akwam-custom-player .akwam-player-volume,.akwam-custom-player .akwam-player-pip{display:none!important}.akwam-custom-player .akwam-player-center-button{width:64px!important;height:64px!important}.akwam-custom-player .akwam-player-center-button svg{width:28px;height:28px}.akwam-player-flash{width:74px;height:74px}.akwam-player-flash svg{width:26px;height:26px;margin-top:10px}.akwam-player-flash span{margin-bottom:10px;font-size:8.5px}.akwam-player-settings{right:10px;bottom:76px}}' +
+          '.akwam-custom-player.akwam-controls-hidden .akwam-player-controls,.akwam-custom-player.akwam-controls-hidden .akwam-player-title,.akwam-custom-player.akwam-controls-hidden .akwam-player-center{opacity:0;pointer-events:none}' +
+          '.akwam-custom-player.akwam-controls-hidden .akwam-player-center .akwam-player-button{pointer-events:none}' +
+          '@media(max-width:600px){.akwam-player-controls{gap:6px;padding:24px 10px calc(8px + env(safe-area-inset-bottom))}.akwam-player-row{gap:2px;min-height:36px}.akwam-custom-player .akwam-player-button{width:34px!important;height:34px!important}.akwam-custom-player .akwam-player-button svg{width:19px;height:19px}.akwam-custom-player .akwam-player-skip{min-width:38px!important;padding:0 4px!important}.akwam-custom-player .akwam-player-skip svg{width:15px;height:15px}.akwam-custom-player .akwam-skip-amount{font-size:9px}.akwam-player-time{min-width:58px;font-size:10px}.akwam-custom-player .akwam-player-volume,.akwam-custom-player .akwam-player-pip{display:none!important}.akwam-player-cluster{gap:8px}.akwam-custom-player .akwam-player-center .akwam-player-button{width:30px!important;height:30px!important}.akwam-custom-player .akwam-player-center .akwam-player-button svg{width:16px;height:16px}.akwam-player-center .akwam-player-skip{min-width:34px!important;padding:0 3px!important}.akwam-player-center .akwam-player-skip svg{width:14px;height:14px}.akwam-player-center .akwam-player-center-button{width:56px!important;height:56px!important}.akwam-player-center .akwam-player-center-button svg{width:26px;height:26px}.akwam-player-flash{width:64px;height:64px}.akwam-player-flash svg{width:24px;height:24px;margin-top:8px}.akwam-player-flash span{margin-bottom:8px;font-size:8px}.akwam-player-settings{right:10px;bottom:76px}}' +
           '@media(prefers-reduced-motion:reduce){.akwam-player-button,.akwam-player-controls{transition:none}}';
         (document.head || document.documentElement).appendChild(customPlayerStyle);
       }
@@ -1123,11 +1129,24 @@ export const bootstrapScript = String.raw`(() => {
         return button;
       }
 
+      // The coloured play button anchors a centre cluster: the episode neighbours and
+      // the ten-second skips sit on either side of it, over the picture, instead of
+      // crowding the bottom bar.
       const center = document.createElement('div');
       center.className = 'akwam-player-center';
+      const cluster = document.createElement('div');
+      cluster.className = 'akwam-player-cluster';
+      cluster.setAttribute('role','group');
+      cluster.setAttribute('aria-label','أزرار التشغيل والتنقل');
+      const previousButton = makeButton('previous-episode','الحلقة السابقة',previousEpisodePath);
+      const back10Button = makeSkipButton('back-10','رجوع 10 ثوانٍ',back10Path);
       const centerButton = makeButton('center-button','تشغيل الفيديو',playPath);
       centerButton.classList.add('akwam-player-center-button');
-      center.appendChild(centerButton);
+      centerButton.classList.add('akwam-player-play');
+      const forward10Button = makeSkipButton('forward-10','تقديم 10 ثوانٍ',forward10Path);
+      const nextButton = makeButton('next-episode','الحلقة التالية',nextEpisodePath);
+      cluster.append(previousButton,back10Button,centerButton,forward10Button,nextButton);
+      center.appendChild(cluster);
 
       const controls = document.createElement('div');
       controls.className = 'akwam-player-controls';
@@ -1142,11 +1161,6 @@ export const bootstrapScript = String.raw`(() => {
 
       const row = document.createElement('div');
       row.className = 'akwam-player-row';
-      const previousButton = makeButton('previous-episode','الحلقة السابقة',previousEpisodePath);
-      const back10Button = makeSkipButton('back-10','رجوع 10 ثوانٍ',back10Path);
-      const playButton = makeButton('play','تشغيل',playPath);
-      const forward10Button = makeSkipButton('forward-10','تقديم 10 ثوانٍ',forward10Path);
-      const nextButton = makeButton('next-episode','الحلقة التالية',nextEpisodePath);
       const time = document.createElement('span');
       time.className = 'akwam-player-time';
       time.textContent = '00:00 / 00:00';
@@ -1168,7 +1182,7 @@ export const bootstrapScript = String.raw`(() => {
       settingsButton.setAttribute('aria-expanded','false');
       const pipButton = makeButton('pip','نافذة عائمة','<rect x="3" y="5" width="18" height="14" rx="2"/><rect x="12" y="11" width="7" height="5" rx="1" fill="currentColor" stroke="none"/>');
       const fullscreenButton = makeButton('fullscreen','ملء الشاشة','<path d="M8 4H4v4m12-4h4v4M4 16v4h4m12-4v4h-4"/>');
-      row.append(previousButton,back10Button,playButton,forward10Button,nextButton,time,volume,spacer,settingsButton,pipButton,fullscreenButton);
+      row.append(time,volume,spacer,settingsButton,pipButton,fullscreenButton);
       controls.append(seek,row);
 
       const settings = document.createElement('div');
@@ -1240,10 +1254,9 @@ export const bootstrapScript = String.raw`(() => {
         const paused = video.paused || video.ended;
         const icon = paused ? playPath : pausePath;
         const label = paused ? 'تشغيل' : 'إيقاف مؤقت';
-        playButton.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true">' + icon + '</svg>';
-        playButton.setAttribute('aria-label',label);
-        playButton.title = label;
-        centerButton.hidden = !paused;
+        centerButton.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true">' + icon + '</svg>';
+        centerButton.setAttribute('aria-label',label);
+        centerButton.title = label;
         player.classList.toggle('akwam-player-playing',!paused);
       }
       function updateVolume() {
@@ -1288,8 +1301,23 @@ export const bootstrapScript = String.raw`(() => {
       function showSeekFlash(delta) {
         flash.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true">' + (delta < 0 ? back10Path : forward10Path) + '</svg><span>' +
           Math.abs(delta) + ' ثوانٍ' + (delta < 0 ? ' للخلف' : ' للأمام') + '</span>';
-        const narrow = Number(player.clientWidth) > 0 && Number(player.clientWidth) < 600;
-        flash.style.left = delta < 0 ? (narrow ? '18%' : '26%') : (narrow ? '82%' : '74%');
+        const width = Number(player.clientWidth) || 0;
+        const clusterWidth = Number(cluster.offsetWidth) || 0;
+        const radius = width && width < 600 ? 32 : 44;
+        const sideRoom = width && clusterWidth ? width / 2 - clusterWidth / 2 - radius - 12 : 0;
+        if (width && clusterWidth && sideRoom >= radius + 4) {
+          const side = Math.min(width * 0.27,sideRoom);
+          flash.style.left = (delta < 0 ? side : width - side) + 'px';
+          flash.style.top = '50%';
+        } else if (width && clusterWidth) {
+          const height = Number(player.clientHeight) || 0;
+          const clusterHeight = Number(cluster.offsetHeight) || 0;
+          flash.style.left = '50%';
+          flash.style.top = Math.max(radius + 4,height / 2 - clusterHeight / 2 - radius - 14) + 'px';
+        } else {
+          flash.style.left = delta < 0 ? '26%' : '74%';
+          flash.style.top = '50%';
+        }
         flash.className = 'akwam-player-flash';
         void flash.offsetWidth;
         flash.className = 'akwam-player-flash is-visible';
@@ -1362,8 +1390,7 @@ export const bootstrapScript = String.raw`(() => {
         settingsButton.setAttribute('aria-expanded',String(!settings.hidden));
         if (!settings.hidden) refreshOptionalSettings();
       });
-      playButton.addEventListener('click',togglePlayback);
-      centerButton.addEventListener('click',event => { event.stopPropagation(); togglePlayback(); });
+      centerButton.addEventListener('click',event => { event.stopPropagation?.(); togglePlayback(); });
       previousButton.addEventListener('click',() => goToEpisode('previous'));
       nextButton.addEventListener('click',() => goToEpisode('next'));
       back10Button.addEventListener('click',() => seekBy(-10));
@@ -1471,7 +1498,7 @@ export const bootstrapScript = String.raw`(() => {
       player.addEventListener('pointerdown',revealControls,{passive:true});
       for (const eventName of ['play','playing']) video.addEventListener(eventName,() => { updatePlayState(); revealControls(); });
       video.addEventListener('pause',() => { updatePlayState(); revealControls(); });
-      video.addEventListener('ended',updatePlayState);
+      video.addEventListener('ended',() => { updatePlayState(); revealControls(); });
       for (const eventName of ['timeupdate','loadedmetadata','durationchange','seeked']) video.addEventListener(eventName,updateProgress);
       video.addEventListener('volumechange',updateVolume);
       video.addEventListener('ratechange',() => { speedSelect.value = String(video.playbackRate); });
