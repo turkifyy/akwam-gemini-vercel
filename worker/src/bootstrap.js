@@ -282,6 +282,8 @@ export const bootstrapScript = String.raw`(() => {
     const openingAdDurationSeconds = 15;
     const adFrameWatchdogTimeoutMs = 16000;
     const adFrameProbeTimeoutMs = 6000;
+    const adErrorRetryDelayMs = 1200;
+    const adMaxErrorRetries = 1;
     document.addEventListener('click', event => {
       const target = event.target?.nodeType === 1 ? event.target : event.target?.parentElement;
       const link = target?.closest?.('a[target="_blank"]');
@@ -662,6 +664,8 @@ export const bootstrapScript = String.raw`(() => {
       let openingAdPendingPlayback = false;
       let adStateName = 'loading';
       let adWatchdogTimer = null;
+      let adRetryTimer = null;
+      let adErrorRetries = 0;
       let adSettled = false;
       let adNavigationActive = false;
       let adReturning = false;
@@ -669,6 +673,8 @@ export const bootstrapScript = String.raw`(() => {
       function clearAdTimers() {
         if (adWatchdogTimer !== null) clearTimeout(adWatchdogTimer);
         adWatchdogTimer = null;
+        if (adRetryTimer !== null) clearTimeout(adRetryTimer);
+        adRetryTimer = null;
       }
 
       function setAdState(name,message) {
@@ -688,10 +694,10 @@ export const bootstrapScript = String.raw`(() => {
         return frame;
       }
 
-      // The worker serves one persistent Social Bar slot. It is loaded a single time
-      // per episode: Adsterra caps the same visitor after the first impressions, so
-      // tearing the frame down after every break both wastes that cap and leaves the
-      // next break with nothing to show.
+      // The worker serves one persistent Social Bar slot. While it has a visible
+      // creative the frame is reused, so later breaks do not reload the network
+      // script and burn the per-visitor cap. When a break produced no creative the
+      // next show message asks the shell to reload instead of leaving a dead slot.
       function adFrameUrl() {
         try {
           const url = new URL('/__bridge/ad-frame', workerOrigin);
@@ -753,6 +759,30 @@ export const bootstrapScript = String.raw`(() => {
         closeAdBreak();
       }
 
+      // A script error is usually transient (blocked request, flaky mobile network,
+      // slow CDN). Give the shell one short retry inside the same break before the
+      // slot closes silently, so a single failed request no longer costs the break.
+      function retryAdAfterError() {
+        if (!adActive || adReady) return;
+        adErrorRetries++;
+        if (adErrorRetries > adMaxErrorRetries) {
+          settleAd('failed');
+          return;
+        }
+        clearAdTimers();
+        adReady = false;
+        setAdState('loading','جارٍ إعادة محاولة تحميل الإعلان…');
+        updateCountdown();
+        adRetryTimer = setTimeout(() => {
+          adRetryTimer = null;
+          if (!adActive || adReady) return;
+          askForAd();
+          adWatchdogTimer = setTimeout(() => {
+            if (adActive && !adReady) settleAd('failed');
+          }, adFrameProbeTimeoutMs);
+        }, adErrorRetryDelayMs);
+      }
+
       function handleAdMessage(event) {
         if (!adFrame || event.source !== adFrame.contentWindow) return;
         const data = event.data;
@@ -781,6 +811,9 @@ export const bootstrapScript = String.raw`(() => {
             adNavigation.hidden = false;
             setAdState('error','تعذر إعادة تحميل الإعلان. يمكنك متابعة الفيديو.');
             if (adActive) updateCountdown();
+          } else if (data.state === 'error') {
+            adReady = false;
+            if (adActive) retryAdAfterError();
           } else {
             // No creative to show: never hold playback on a blank slot.
             adReady = false;
@@ -855,6 +888,7 @@ export const bootstrapScript = String.raw`(() => {
         const firstLoad = !adFrame;
         adActive = true;
         adSettled = false;
+        adErrorRetries = 0;
         adNavigationActive = false;
         adReturning = false;
         adNavigation.hidden = true;

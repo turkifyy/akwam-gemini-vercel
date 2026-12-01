@@ -282,6 +282,8 @@ const bootstrapScript = String.raw`(() => {
     const openingAdDurationSeconds = 15;
     const adFrameWatchdogTimeoutMs = 16000;
     const adFrameProbeTimeoutMs = 6000;
+    const adErrorRetryDelayMs = 1200;
+    const adMaxErrorRetries = 1;
     document.addEventListener('click', event => {
       const target = event.target?.nodeType === 1 ? event.target : event.target?.parentElement;
       const link = target?.closest?.('a[target="_blank"]');
@@ -662,6 +664,8 @@ const bootstrapScript = String.raw`(() => {
       let openingAdPendingPlayback = false;
       let adStateName = 'loading';
       let adWatchdogTimer = null;
+      let adRetryTimer = null;
+      let adErrorRetries = 0;
       let adSettled = false;
       let adNavigationActive = false;
       let adReturning = false;
@@ -669,6 +673,8 @@ const bootstrapScript = String.raw`(() => {
       function clearAdTimers() {
         if (adWatchdogTimer !== null) clearTimeout(adWatchdogTimer);
         adWatchdogTimer = null;
+        if (adRetryTimer !== null) clearTimeout(adRetryTimer);
+        adRetryTimer = null;
       }
 
       function setAdState(name,message) {
@@ -688,10 +694,10 @@ const bootstrapScript = String.raw`(() => {
         return frame;
       }
 
-      // The worker serves one persistent Social Bar slot. It is loaded a single time
-      // per episode: Adsterra caps the same visitor after the first impressions, so
-      // tearing the frame down after every break both wastes that cap and leaves the
-      // next break with nothing to show.
+      // The worker serves one persistent Social Bar slot. While it has a visible
+      // creative the frame is reused, so later breaks do not reload the network
+      // script and burn the per-visitor cap. When a break produced no creative the
+      // next show message asks the shell to reload instead of leaving a dead slot.
       function adFrameUrl() {
         try {
           const url = new URL('/__bridge/ad-frame', workerOrigin);
@@ -753,6 +759,30 @@ const bootstrapScript = String.raw`(() => {
         closeAdBreak();
       }
 
+      // A script error is usually transient (blocked request, flaky mobile network,
+      // slow CDN). Give the shell one short retry inside the same break before the
+      // slot closes silently, so a single failed request no longer costs the break.
+      function retryAdAfterError() {
+        if (!adActive || adReady) return;
+        adErrorRetries++;
+        if (adErrorRetries > adMaxErrorRetries) {
+          settleAd('failed');
+          return;
+        }
+        clearAdTimers();
+        adReady = false;
+        setAdState('loading','جارٍ إعادة محاولة تحميل الإعلان…');
+        updateCountdown();
+        adRetryTimer = setTimeout(() => {
+          adRetryTimer = null;
+          if (!adActive || adReady) return;
+          askForAd();
+          adWatchdogTimer = setTimeout(() => {
+            if (adActive && !adReady) settleAd('failed');
+          }, adFrameProbeTimeoutMs);
+        }, adErrorRetryDelayMs);
+      }
+
       function handleAdMessage(event) {
         if (!adFrame || event.source !== adFrame.contentWindow) return;
         const data = event.data;
@@ -781,6 +811,9 @@ const bootstrapScript = String.raw`(() => {
             adNavigation.hidden = false;
             setAdState('error','تعذر إعادة تحميل الإعلان. يمكنك متابعة الفيديو.');
             if (adActive) updateCountdown();
+          } else if (data.state === 'error') {
+            adReady = false;
+            if (adActive) retryAdAfterError();
           } else {
             // No creative to show: never hold playback on a blank slot.
             adReady = false;
@@ -855,6 +888,7 @@ const bootstrapScript = String.raw`(() => {
         const firstLoad = !adFrame;
         adActive = true;
         adSettled = false;
+        adErrorRetries = 0;
         adNavigationActive = false;
         adReturning = false;
         adNavigation.hidden = true;
@@ -2156,9 +2190,11 @@ function adFrameHeaders(origin, parentOrigin) {
 // The ad slot is a single Social Bar surface. Adsterra's Direct Link is a redirect
 // landing page, not a creative: embedding it painted a blank or "refused to connect"
 // frame whenever the advertiser blocked or capped the request. The Social Bar script
-// is loaded once and kept watching for its creative for as long as the player keeps
-// the slot alive, so later ad breaks reuse the same loaded instance instead of
-// reloading it and burning the network's per-visitor cap.
+// stays loaded while it has a visible creative, so later ad breaks reuse the same
+// instance. If a break produced no creative (blocked, slow, no fill, or a vanished
+// banner), the next `show` reloads the script instead of leaving the slot dead.
+// The shell deliberately has no fixed "empty" timer: the player owns the readiness
+// grace period (16s first load, 6s later), so a slow ad is not cut off prematurely.
 function socialBarShellHtml() {
   return '<!doctype html><html lang="ar" dir="ltr"><head><meta charset="utf-8">' +
     '<meta name="viewport" content="width=device-width,initial-scale=1">' +
@@ -2172,23 +2208,25 @@ function socialBarShellHtml() {
     '@media(prefers-reduced-motion:reduce){#akwam-sb-slot,body>[id^="container-"]{animation:none!important;translate:none!important}}' +
     '@media(max-width:600px){#akwam-sb-slot{width:calc(100vw - 16px);max-height:40vh}#akwam-sb-slot [id^="container-"],body>[id^="container-"]{left:50%!important;right:auto!important;width:calc(100vw - 16px)!important;max-height:40vh!important}}' +
     '</style></head><body><div id="akwam-sb-slot"></div><script>(function(){' +
-    'var visible=false,loading=false,watchdog=null,poll=null,trustedClick=false,navigationStarted=false;' +
+    'var visible=false,loading=false,loadStartedAt=0,loadToken=0,poll=null,trustedClick=false,navigationStarted=false;' +
     'function post(state){try{parent.postMessage({source:"akwam-ad-frame",state:state},"*")}catch(_){}}' +
     'function navigate(url){if(!trustedClick)return false;var target;try{target=new URL(String(url),location.href)}catch(_){return false}if(target.protocol!=="https:")return false;if(navigationStarted)return true;navigationStarted=true;post("navigation");try{location.assign(target.href);return true}catch(_){navigationStarted=false;return false}}' +
     'window.open=function(url){return navigate(url)?window:null};' +
     'document.addEventListener("click",function(event){if(event.isTrusted)trustedClick=true;setTimeout(function(){trustedClick=false},0)},true);' +
     'document.addEventListener("click",function(event){if(!event.isTrusted)return;var node=event.target&&event.target.nodeType===1?event.target:event.target&&event.target.parentElement;var anchor=node&&node.closest?node.closest("a[href]"):null;if(!anchor)return;var href=anchor.getAttribute("href")||"";if(!href||/^\\s*(?:#|javascript:|data:|mailto:|tel:)/i.test(href))return;if(navigate(anchor.href))event.preventDefault()},false);' +
-    'function creative(){var slot=document.getElementById("akwam-sb-slot");var el=slot&&slot.firstElementChild;if(!el)el=document.querySelector("iframe[id^=\\"container-\\"],div[id^=\\"container-\\"]");if(!el||!el.getBoundingClientRect)return null;var box=el.getBoundingClientRect();if(box.width<60||box.height<24)return null;try{var style=window.getComputedStyle(el);if(style.display==="none"||style.visibility==="hidden"||Number(style.opacity)===0)return null}catch(_){}return el}' +
+    'function visibleBox(el){if(!el||!el.getBoundingClientRect)return false;var box=el.getBoundingClientRect();if(box.width<60||box.height<24)return false;try{var style=window.getComputedStyle(el);if(style.display==="none"||style.visibility==="hidden"||Number(style.opacity)===0)return false}catch(_){}return true}' +
+    'function creative(){var slot=document.getElementById("akwam-sb-slot");if(slot){for(var index=0;index<slot.children.length;index++)if(visibleBox(slot.children[index]))return slot.children[index]}var nodes=document.body?document.body.children:[];for(var node=0;node<nodes.length;node++){var candidate=nodes[node];if(!candidate||candidate===slot)continue;if(/^(?:SCRIPT|STYLE|LINK|META|TEMPLATE)$/.test(candidate.tagName))continue;if(visibleBox(candidate))return candidate}var known=document.querySelectorAll("iframe[id^=\\"container-\\"],div[id^=\\"container-\\"]");for(var item=0;item<known.length;item++)if(visibleBox(known[item]))return known[item];return null}' +
     'function check(){var now=Boolean(creative());if(now===visible)return;visible=now;post(now?"ready":"empty")}' +
     'function startWatching(){if(poll)return;try{new MutationObserver(check).observe(document.body||document.documentElement,{childList:true,subtree:true,attributes:true,attributeFilter:["style","class","hidden"]})}catch(_){}poll=setInterval(check,1000)}' +
-    'function loadScript(){if(loading)return;loading=true;var script=document.createElement("script");script.async=true;script.setAttribute("data-cfasync","false");' +
-    'script.src="' + AD_SOCIAL_BAR_URL + '";' +
-    'script.onload=function(){setTimeout(check,300)};' +
-    'script.onerror=function(){if(!visible)post("error")};' +
-    '(document.body||document.documentElement).appendChild(script);' +
-    'watchdog=setTimeout(function(){if(!visible)post("empty")},10000)}' +
-    'window.addEventListener("message",function(event){if(event.source!==parent)return;var data=event.data;if(!data||data.source!=="akwam-ad-host")return;if(data.action!=="show")return;startWatching();loadScript();setTimeout(check,50);check()});' +
-    'post("boot");startWatching();loadScript();' +
+    'function loadScript(force){if(visible)return;if(loading&&(!force||Date.now()-loadStartedAt<3000))return;loading=true;loadStartedAt=Date.now();var token=++loadToken;' +
+    'try{var previous=document.getElementById("akwam-sb-script");if(previous&&previous.parentNode)previous.parentNode.removeChild(previous)}catch(_){}' +
+    'var script=document.createElement("script");script.id="akwam-sb-script";script.async=true;script.setAttribute("data-cfasync","false");' +
+    'var base="' + AD_SOCIAL_BAR_URL + '";script.src=base+(token>1?(base.indexOf("?")>=0?"&":"?")+"r="+Date.now():"");' +
+    'script.onload=function(){if(token!==loadToken)return;loading=false;setTimeout(check,300)};' +
+    'script.onerror=function(){if(token!==loadToken)return;loading=false;if(!visible)post("error")};' +
+    '(document.body||document.documentElement).appendChild(script)}' +
+    'window.addEventListener("message",function(event){if(event.source!==parent)return;var data=event.data;if(!data||data.source!=="akwam-ad-host")return;if(data.action!=="show")return;startWatching();loadScript(true);setTimeout(check,50);check()});' +
+    'post("boot");startWatching();loadScript(false);' +
     '})();</script></body></html>';
 }
 
