@@ -607,10 +607,11 @@ test('the platform navigation script parses and exposes search', async () => {
   assert.match(page, /id="site-search-input" type="search"/);
 });
 
-test('mobile template keeps filters and card actions visible and detail cards in bounds', () => {
+test('mobile template keeps card details behind the poster tap and detail cards in bounds', () => {
   assert.match(bootstrapScript, /@media\(max-width:700px\)\{#filter>\.row\{display:grid!important;grid-template-columns:repeat\(2,minmax\(0,1fr\)\)!important/);
-  assert.match(bootstrapScript, /\.entry-box-1 \.entry-body\{position:static!important;inset:auto!important[^}]*opacity:1!important;pointer-events:auto!important;transform:none!important/);
-  assert.match(bootstrapScript, /\.entry-box-1 \.actions \.play\{position:static!important;opacity:1!important;visibility:visible!important;pointer-events:auto!important;transform:none!important;transition:none!important/);
+  assert.match(bootstrapScript, /\.entry-box-1 \.entry-body\{position:absolute!important;inset:auto 0 0!important[^}]*visibility:hidden!important;opacity:0!important;pointer-events:none!important/);
+  assert.match(bootstrapScript, /\.entry-box-1:hover \.entry-body\{visibility:hidden!important;opacity:0!important;pointer-events:none!important/);
+  assert.match(bootstrapScript, /\.entry-box-1:focus-within \.entry-body\{visibility:visible!important;opacity:1!important;pointer-events:auto!important/);
   assert.match(bootstrapScript, /#series-episodes \.widget-body>\.row>div\{width:calc\(100% - 10px\)!important;max-width:calc\(100% - 10px\)!important/);
 });
 
