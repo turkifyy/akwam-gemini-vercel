@@ -316,11 +316,21 @@ function createNavigationHarness(script,{country,language}) {
   const frameStage = {hidden:true};
   const frame = {src:'',contentWindow:{postMessage() {}},addEventListener() {}};
   const setupMessage = {textContent:''};
+  const searchInput = {value:'',placeholder:''};
+  const searchButton = {attributes:{},setAttribute(name,value) { this.attributes[name] = value; }};
+  const searchListeners = new Map();
+  const searchForm = {
+    addEventListener(type,listener) { searchListeners.set(type,listener); },
+    submit() { searchListeners.get('submit')?.({preventDefault() {}}); }
+  };
   const document = {
     documentElement:root,
     querySelector(selector) {
       return {
         '.category-nav':nav,
+        '#site-search':searchForm,
+        '#site-search-input':searchInput,
+        '#site-search button':searchButton,
         '#setup':setup,
         '#frame-stage':frameStage,
         '#site-frame':frame,
@@ -348,7 +358,7 @@ function createNavigationHarness(script,{country,language}) {
     clearTimeout(id) { timers.delete(id); },
     setInterval() { return 0; }
   });
-  return {buttons,frame,frameStage,nav,root,setup,windowListeners,timers};
+  return {buttons,frame,frameStage,nav,root,setup,windowListeners,timers,searchForm,searchInput,searchButton};
 }
 
 test('health only answers the configured Vercel origin', async () => {
@@ -568,6 +578,30 @@ test('navigation labels follow the detected language and set the matching direct
     assert.match(harness.frame.src, new RegExp('/site/' + language.replace('-', '\\-') + '/series'));
     assert.equal(harness.frameStage.hidden, false);
   }
+});
+
+test('platform search opens localized results inside the site frame', async () => {
+  const page = await readFile(new URL('../../site/index.html', import.meta.url), 'utf8');
+  const harness = createNavigationHarness(inlineNavigationScript(page),{country:'SA',language:'ar'});
+  await new Promise(resolve => setTimeout(resolve,0));
+  harness.searchInput.value = 'البحر الأسود';
+  harness.searchForm.submit();
+
+  const result = new URL(harness.frame.src);
+  assert.equal(result.pathname, '/site/ar/search');
+  assert.equal(result.searchParams.get('q'), 'البحر الأسود');
+  assert.equal(result.searchParams.get('__parent'), 'https://series.example.vercel.app');
+  assert.equal(result.searchParams.get('__theme'), 'dark');
+  assert.equal(harness.searchButton.attributes['aria-label'], 'بحث');
+});
+
+test('the platform navigation script parses and exposes search', async () => {
+  const page = await readFile(new URL('../../site/index.html', import.meta.url), 'utf8');
+  const script = inlineNavigationScript(page);
+  assert.ok(script);
+  assert.doesNotThrow(() => new Function(script));
+  assert.match(page, /<form class="site-search" id="site-search" role="search">/);
+  assert.match(page, /id="site-search-input" type="search"/);
 });
 
 test('retry preserves the detail page and the active category returns to its listing', async () => {

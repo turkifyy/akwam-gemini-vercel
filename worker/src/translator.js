@@ -225,16 +225,7 @@ export const translatorScript = String.raw`(() => {
 
   function reportFrameState() {
     const archive = Boolean(document.querySelector('.page.page-archive'));
-    const header = document.querySelector('.main-header');
-    const breadcrumb = document.querySelector('.breadcrumb');
-    const bar = breadcrumb?.closest('nav') || breadcrumb;
-    const bottom = element => {
-      let top = 0;
-      for (let current = element; current; current = current.offsetParent) top += current.offsetTop;
-      return top + element.offsetHeight;
-    };
-    const skipHeight = archive ? 524 : Math.min(600, Math.max(0, ...[header,bar].filter(Boolean).map(bottom)));
-    report('frame-state', {kind:archive ? 'archive' : 'detail', skipHeight, href:location.href});
+    report('frame-state', {kind:archive ? 'archive' : 'detail', skipHeight:0, href:location.href});
   }
 
   function autoPaginate() {

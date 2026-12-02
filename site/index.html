@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#090c0a">
+<meta name="theme-color" content="#090909">
 <meta name="description" content="استكشف المسلسلات التركية والهندية والكورية والعالمية، واختر تصنيفك لعرض قائمة المسلسلات مع واجهة عربية وترجمة متعددة اللغات.">
 <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1">
 <meta name="application-name" content="Turkify Series">
@@ -85,6 +85,12 @@
 
   <div class="frame-stage" id="frame-stage">
     <nav class="category-nav" aria-label="تصنيفات المسلسلات">
+      <a class="brand-mark" href="/" aria-label="Turkify Series">
+        <span class="brand-symbol" aria-hidden="true">T</span>
+        <span class="brand-name">Turkify</span>
+        <span class="brand-series">Series</span>
+      </a>
+      <div class="category-links">
       <a class="category-tab is-active" href="/catalog/turkish" data-category="turkish" aria-current="page">
         <span class="tab-icon-wrap"><svg class="tab-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M14.6 3.2a8.9 8.9 0 1 0 6.1 13.4 8 8 0 0 1-6.1-13.4Z" fill="currentColor" stroke="none"/><path d="m17.8 6.2.8 1.7 1.9.2-1.4 1.3.4 1.9-1.7-1-1.7 1 .4-1.9-1.4-1.3 1.9-.2.8-1.7Z" fill="currentColor" stroke="none"/></svg>
         <span class="notification-badge" data-notification-badge hidden></span>
@@ -109,6 +115,14 @@
         </span>
         <span class="category-label">أجنبي</span>
       </a>
+      </div>
+      <form class="site-search" id="site-search" role="search">
+        <label class="visually-hidden" for="site-search-input">ابحث عن مسلسل أو فيلم</label>
+        <input id="site-search-input" type="search" placeholder="ابحث عن مسلسل أو فيلم" autocomplete="off">
+        <button type="submit" aria-label="بحث">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.8"></circle><path d="m16 16 5 5"></path></svg>
+        </button>
+      </form>
     </nav>
     <iframe
       id="site-frame"
@@ -264,7 +278,7 @@
 
   let currentLang = 'en';
   let currentTheme = '';
-  let skipHeight = 524;
+  let skipHeight = 0;
   let currentFrameKind = "archive";
   let currentFrameUrl = '';
   let frameWatch = false;
@@ -274,22 +288,22 @@
   const countryLanguages = {};
   const supportedLanguages = new Set(['ar','en','tr','fr','de','es','it','pt','ru','fa','ur','hi','id','ja','ko','zh-CN']);
   const navigationLabels = {
-    ar:{nav:'تصنيفات المسلسلات',turkish:'تركي',indian:'هندي',korean:'كوري',foreign:'أجنبي'},
-    en:{nav:'Series categories',turkish:'Turkish',indian:'Indian',korean:'Korean',foreign:'Foreign'},
-    tr:{nav:'Dizi kategorileri',turkish:'Türk',indian:'Hint',korean:'Kore',foreign:'Yabancı'},
-    fr:{nav:'Catégories de séries',turkish:'Turques',indian:'Indiennes',korean:'Coréennes',foreign:'Étranger'},
-    de:{nav:'Serienkategorien',turkish:'Türkisch',indian:'Indisch',korean:'Koreanisch',foreign:'Ausland'},
-    es:{nav:'Categorías de series',turkish:'Turcas',indian:'Indias',korean:'Coreanas',foreign:'Exterior'},
-    it:{nav:'Categorie serie',turkish:'Turche',indian:'Indiane',korean:'Coreane',foreign:'Estere'},
-    pt:{nav:'Categorias de séries',turkish:'Turcas',indian:'Indianas',korean:'Coreanas',foreign:'Exterior'},
-    ru:{nav:'Категории сериалов',turkish:'Турецкие',indian:'Индийские',korean:'Корейские',foreign:'Мировые'},
-    fa:{nav:'دسته‌بندی سریال‌ها',turkish:'ترکی',indian:'هندی',korean:'کره‌ای',foreign:'خارجی'},
-    ur:{nav:'ڈراما سیریز کی اقسام',turkish:'ترک',indian:'بھارتی',korean:'کوریائی',foreign:'غیرملکی'},
-    hi:{nav:'सीरीज़ श्रेणियाँ',turkish:'तुर्की',indian:'भारतीय',korean:'कोरियाई',foreign:'विदेशी'},
-    id:{nav:'Kategori serial',turkish:'Turki',indian:'India',korean:'Korea',foreign:'Asing'},
-    ja:{nav:'ドラマのカテゴリ',turkish:'トルコ',indian:'インド',korean:'韓国',foreign:'海外'},
-    ko:{nav:'드라마 카테고리',turkish:'튀르키예',indian:'인도',korean:'한국',foreign:'해외'},
-    'zh-CN':{nav:'剧集分类',turkish:'土耳其',indian:'印度',korean:'韩国',foreign:'海外'}
+    ar:{nav:'تصنيفات المسلسلات',turkish:'تركي',indian:'هندي',korean:'كوري',foreign:'أجنبي',search:'بحث',searchPlaceholder:'ابحث عن مسلسل أو فيلم'},
+    en:{nav:'Series categories',turkish:'Turkish',indian:'Indian',korean:'Korean',foreign:'Foreign',search:'Search',searchPlaceholder:'Search series and movies'},
+    tr:{nav:'Dizi kategorileri',turkish:'Türk',indian:'Hint',korean:'Kore',foreign:'Yabancı',search:'Ara',searchPlaceholder:'Dizi veya film ara'},
+    fr:{nav:'Catégories de séries',turkish:'Turques',indian:'Indiennes',korean:'Coréennes',foreign:'Étranger',search:'Rechercher',searchPlaceholder:'Rechercher une série ou un film'},
+    de:{nav:'Serienkategorien',turkish:'Türkisch',indian:'Indisch',korean:'Koreanisch',foreign:'Ausland',search:'Suchen',searchPlaceholder:'Serie oder Film suchen'},
+    es:{nav:'Categorías de series',turkish:'Turcas',indian:'Indias',korean:'Coreanas',foreign:'Exterior',search:'Buscar',searchPlaceholder:'Buscar series o películas'},
+    it:{nav:'Categorie serie',turkish:'Turche',indian:'Indiane',korean:'Coreane',foreign:'Estere',search:'Cerca',searchPlaceholder:'Cerca serie o film'},
+    pt:{nav:'Categorias de séries',turkish:'Turcas',indian:'Indianas',korean:'Coreanas',foreign:'Exterior',search:'Buscar',searchPlaceholder:'Buscar séries ou filmes'},
+    ru:{nav:'Категории сериалов',turkish:'Турецкие',indian:'Индийские',korean:'Корейские',foreign:'Мировые',search:'Поиск',searchPlaceholder:'Найти сериал или фильм'},
+    fa:{nav:'دسته‌بندی سریال‌ها',turkish:'ترکی',indian:'هندی',korean:'کره‌ای',foreign:'خارجی',search:'جستجو',searchPlaceholder:'جستجوی سریال یا فیلم'},
+    ur:{nav:'ڈراما سیریز کی اقسام',turkish:'ترک',indian:'بھارتی',korean:'کوریائی',foreign:'غیرملکی',search:'تلاش',searchPlaceholder:'سیریز یا فلم تلاش کریں'},
+    hi:{nav:'सीरीज़ श्रेणियाँ',turkish:'तुर्की',indian:'भारतीय',korean:'कोरियाई',foreign:'विदेशी',search:'खोजें',searchPlaceholder:'सीरीज़ या फ़िल्म खोजें'},
+    id:{nav:'Kategori serial',turkish:'Turki',indian:'India',korean:'Korea',foreign:'Asing',search:'Cari',searchPlaceholder:'Cari serial atau film'},
+    ja:{nav:'ドラマのカテゴリ',turkish:'トルコ',indian:'インド',korean:'韓国',foreign:'海外',search:'検索',searchPlaceholder:'シリーズや映画を検索'},
+    ko:{nav:'드라마 카테고리',turkish:'튀르키예',indian:'인도',korean:'한국',foreign:'해외',search:'검색',searchPlaceholder:'시리즈 또는 영화 검색'},
+    'zh-CN':{nav:'剧集分类',turkish:'土耳其',indian:'印度',korean:'韩国',foreign:'海外',search:'搜索',searchPlaceholder:'搜索剧集或电影'}
   };
 
   function addCountries(language, countryCodes) {
@@ -363,6 +377,10 @@
       if (labelTarget) labelTarget.textContent = label;
       button.title = label;
     });
+    const searchInput = document.querySelector('#site-search-input');
+    const searchButton = document.querySelector('#site-search button');
+    if (searchInput) searchInput.placeholder = labels.searchPlaceholder || navigationLabels.en.searchPlaceholder;
+    if (searchButton) searchButton.setAttribute('aria-label', labels.search || navigationLabels.en.search);
     updateNotificationBadges();
   }
 
@@ -411,14 +429,13 @@
   }
 
   function updateTheme() {
-    const hour = new Date().getHours();
-    const theme = hour >= 6 && hour < 18 ? 'light' : 'dark';
+    const theme = 'dark';
     if (theme === currentTheme) return;
     currentTheme = theme;
     root.dataset.theme = theme;
     root.style.colorScheme = theme;
     const themeColor = document.querySelector('meta[name="theme-color"]');
-    if (themeColor) themeColor.content = theme === 'light' ? '#f4f6f2' : '#090c0a';
+    if (themeColor) themeColor.content = '#090909';
     if (workerOrigin && frame.contentWindow) {
       frame.contentWindow.postMessage({source:'akwam-gemini-bridge',type:'theme-change',theme},workerOrigin);
     }
@@ -457,6 +474,19 @@
     frame.src = currentFrameUrl;
   }
 
+  document.querySelector('#site-search')?.addEventListener('submit', event => {
+    event.preventDefault();
+    const query = document.querySelector('#site-search-input')?.value.trim();
+    if (!query || !workerOrigin) return;
+    const target = new URL(workerOrigin + '/site/' + encodeURIComponent(currentLang) + '/search');
+    target.searchParams.set('q', query);
+    target.searchParams.set('__parent', location.origin);
+    target.searchParams.set('__theme', currentTheme);
+    currentFrameKind = 'search';
+    currentFrameUrl = target.href;
+    frame.src = currentFrameUrl;
+  });
+
   document.querySelectorAll('.category-tab').forEach(button => {
     button.addEventListener('click', event => {
       event?.preventDefault?.();
@@ -468,7 +498,7 @@
           updateCategoryUrl(category);
           updateCategorySeo(category);
         }
-        if (currentFrameKind === 'detail') openLanguage(currentLang);
+        if (currentFrameKind !== 'archive') openLanguage(currentLang);
         return;
       }
       currentCategory = category;
