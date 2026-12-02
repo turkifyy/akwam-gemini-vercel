@@ -378,8 +378,10 @@
       button.title = label;
     });
     const searchInput = document.querySelector('#site-search-input');
+    const searchLabel = document.querySelector('label[for="site-search-input"]');
     const searchButton = document.querySelector('#site-search button');
     if (searchInput) searchInput.placeholder = labels.searchPlaceholder || navigationLabels.en.searchPlaceholder;
+    if (searchLabel) searchLabel.textContent = labels.searchPlaceholder || navigationLabels.en.searchPlaceholder;
     if (searchButton) searchButton.setAttribute('aria-label', labels.search || navigationLabels.en.search);
     updateNotificationBadges();
   }

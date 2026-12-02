@@ -317,6 +317,7 @@ function createNavigationHarness(script,{country,language}) {
   const frame = {src:'',contentWindow:{postMessage() {}},addEventListener() {}};
   const setupMessage = {textContent:''};
   const searchInput = {value:'',placeholder:''};
+  const searchLabel = {textContent:''};
   const searchButton = {attributes:{},setAttribute(name,value) { this.attributes[name] = value; }};
   const searchListeners = new Map();
   const searchForm = {
@@ -330,6 +331,7 @@ function createNavigationHarness(script,{country,language}) {
         '.category-nav':nav,
         '#site-search':searchForm,
         '#site-search-input':searchInput,
+        'label[for="site-search-input"]':searchLabel,
         '#site-search button':searchButton,
         '#setup':setup,
         '#frame-stage':frameStage,
@@ -358,7 +360,7 @@ function createNavigationHarness(script,{country,language}) {
     clearTimeout(id) { timers.delete(id); },
     setInterval() { return 0; }
   });
-  return {buttons,frame,frameStage,nav,root,setup,windowListeners,timers,searchForm,searchInput,searchButton};
+  return {buttons,frame,frameStage,nav,root,setup,windowListeners,timers,searchForm,searchInput,searchLabel,searchButton};
 }
 
 test('health only answers the configured Vercel origin', async () => {
@@ -575,6 +577,7 @@ test('navigation labels follow the detected language and set the matching direct
     assert.equal(harness.root.dir, ['ar','fa','ur'].includes(language) ? 'rtl' : 'ltr');
     assert.deepEqual(harness.buttons.map(button => button.labels), categories.map(category => labelsByLanguage[language][category]));
     assert.equal(harness.nav.attributes['aria-label'], labelsByLanguage[language].nav);
+    assert.equal(harness.searchLabel.textContent, labelsByLanguage[language].searchPlaceholder);
     assert.match(harness.frame.src, new RegExp('/site/' + language.replace('-', '\\-') + '/series'));
     assert.equal(harness.frameStage.hidden, false);
   }
@@ -602,6 +605,20 @@ test('the platform navigation script parses and exposes search', async () => {
   assert.doesNotThrow(() => new Function(script));
   assert.match(page, /<form class="site-search" id="site-search" role="search">/);
   assert.match(page, /id="site-search-input" type="search"/);
+});
+
+test('mobile template keeps filters and card actions visible and detail cards in bounds', () => {
+  assert.match(bootstrapScript, /@media\(max-width:700px\)\{#filter>\.row\{display:grid!important;grid-template-columns:repeat\(2,minmax\(0,1fr\)\)!important/);
+  assert.match(bootstrapScript, /\.entry-box-1 \.entry-body\{position:static!important;inset:auto!important[^}]*opacity:1!important;pointer-events:auto!important;transform:none!important/);
+  assert.match(bootstrapScript, /\.entry-box-1 \.actions \.play\{position:static!important;opacity:1!important;visibility:visible!important;pointer-events:auto!important;transform:none!important;transition:none!important/);
+  assert.match(bootstrapScript, /#series-episodes \.widget-body>\.row>div\{width:calc\(100% - 10px\)!important;max-width:calc\(100% - 10px\)!important/);
+});
+
+test('category navigation reserves mobile safe areas', async () => {
+  const css = await readFile(new URL('../../site/style.css', import.meta.url), 'utf8');
+  assert.match(css, /padding-top:\s*calc\(8px\s*\+\s*env\(safe-area-inset-top/);
+  assert.match(css, /env\(safe-area-inset-left/);
+  assert.match(css, /env\(safe-area-inset-right/);
 });
 
 test('retry preserves the detail page and the active category returns to its listing', async () => {
