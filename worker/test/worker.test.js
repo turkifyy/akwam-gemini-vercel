@@ -608,7 +608,8 @@ test('the platform navigation script parses and exposes search', async () => {
 });
 
 test('mobile template keeps card details behind the poster tap and detail cards in bounds', () => {
-  assert.match(bootstrapScript, /@media\(max-width:700px\)\{#filter>\.row\{display:grid!important;grid-template-columns:repeat\(2,minmax\(0,1fr\)\)!important/);
+  assert.match(bootstrapScript, /@media\(max-width:700px\)\{#filter>\.row\{display:flex!important;flex-flow:row nowrap!important[^}]*overflow-x:auto!important/);
+  assert.match(bootstrapScript, /#filter>\.row>div\{width:auto!important;min-width:0!important;max-width:none!important;flex:0 0 min\(46%,220px\)!important[^}]*scroll-snap-align:start!important/);
   assert.match(bootstrapScript, /\.entry-box-1 \.entry-body\{position:absolute!important;inset:auto 0 0!important[^}]*visibility:hidden!important;opacity:0!important;pointer-events:none!important/);
   assert.match(bootstrapScript, /\.entry-box-1:hover \.entry-body\{visibility:hidden!important;opacity:0!important;pointer-events:none!important/);
   assert.match(bootstrapScript, /\.entry-box-1:focus-within \.entry-body\{visibility:visible!important;opacity:1!important;pointer-events:auto!important/);
